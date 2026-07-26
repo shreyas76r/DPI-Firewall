@@ -1,0 +1,74 @@
+<!-- Logback configuration for DPI Firewall Service -->
+<!-- 
+  Logback is the logging framework used throughout the service.
+  This configuration defines:
+    1. Console output (for development/debugging in console mode)
+    2. File output (for production use when running as a Windows Service)
+    3. Log levels per package (DPI internals are TRACE-level, most things are INFO)
+-->
+<configuration>
+
+    <!-- ═══════════════════════════════════════════════════════════════════ -->
+    <!-- Console Appender: prints logs to stdout with colors                -->
+    <!-- Used during development when running with console flag           -->
+    <!-- ═══════════════════════════════════════════════════════════════════ -->
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <!-- Format: timestamp [thread] LEVEL class - message -->
+            <pattern>%d{HH:mm:ss.SSS} [%thread] %highlight(%-5level) %cyan(%logger{36}) - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <!-- ═══════════════════════════════════════════════════════════════════ -->
+    <!-- File Appender: writes logs to a rotating file                      -->
+    <!-- Max 10MB per file, keeps last 7 files (70MB total max)            -->
+    <!-- Used in production when running as a Windows Service               -->
+    <!-- ═══════════════════════════════════════════════════════════════════ -->
+    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>logs/dpi-firewall.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <!-- Daily rotation with size limit -->
+            <fileNamePattern>logs/dpi-firewall.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+            <maxFileSize>10MB</maxFileSize>
+            <maxHistory>7</maxHistory>
+            <totalSizeCap>70MB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <!-- ═══════════════════════════════════════════════════════════════════ -->
+    <!-- Log Levels per Package                                             -->
+    <!-- ═══════════════════════════════════════════════════════════════════ -->
+
+    <!-- DPI Firewall application: INFO by default (shows startup, shutdown, errors) -->
+    <logger name="com.bunde" level="INFO" />
+
+    <!-- Parser and DPI: DEBUG to see extracted SNI/domains during development -->
+    <!-- Change to INFO in production to reduce log volume -->
+    <logger name="com.bunde.parser" level="INFO" />
+    <logger name="com.bunde.dpi" level="DEBUG" />
+
+    <!-- Connection tracking: INFO (DEBUG produces too much output) -->
+    <logger name="com.bunde.engine.ConnectionTracker" level="INFO" />
+
+    <!-- Capture engine: INFO (shows start/stop events) -->
+    <logger name="com.bunde.capture" level="INFO" />
+
+    <!-- API server (Javalin): WARN to suppress request logs -->
+    <logger name="io.javalin" level="WARN" />
+    <logger name="org.eclipse.jetty" level="WARN" />
+
+    <!-- SQLite: WARN only -->
+    <logger name="org.sqlite" level="WARN" />
+
+    <!-- ═══════════════════════════════════════════════════════════════════ -->
+    <!-- Root Logger: catches everything not covered above                  -->
+    <!-- ═══════════════════════════════════════════════════════════════════ -->
+    <root level="INFO">
+        <appender-ref ref="CONSOLE" />
+        <appender-ref ref="FILE" />
+    </root>
+
+</configuration>

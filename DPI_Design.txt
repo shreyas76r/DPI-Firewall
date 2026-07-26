@@ -1,0 +1,418 @@
+# Upgrade My Deep Packet Inspection (DPI) Project into a Real-Time Personal Firewall
+
+## Current Project
+
+I already have a c++-based Deep Packet Inspection (DPI) project.
+
+### Current functionality
+
+* The project reads network packets from a Wireshark `.pcap` capture file.
+* It parses Ethernet, IPv4/IPv6, TCP, UDP, ICMP, HTTP, DNS and other supported protocols.
+* It extracts packet information such as:
+
+  * Source IP
+  * Destination IP
+  * Source Port
+  * Destination Port
+  * Protocol
+  * Packet Length
+  * Payload (when available)
+* It contains a simple rule engine where I can define rules such as:
+
+  * Block specific IP addresses
+  * Block specific websites
+  * Block specific ports
+* While processing the `.pcap` file, the program compares every packet against these rules.
+* It reports whether each packet is Allowed or Blocked.
+* At the end, it generates statistics such as:
+
+  * Total packets
+  * Allowed packets
+  * Blocked packets
+  * Number of packets blocked by each rule
+
+This is currently an **offline DPI analyzer** because it only analyzes previously captured packets.
+
+---
+
+# Goal
+
+I want to transform this academic project into a **real-time personal firewall** for Windows that can actually intercept live network traffic and block it before it reaches applications.
+
+The objective is to create software similar (on a smaller scale) to a real Next Generation Firewall.
+
+---
+
+# Required Architecture   IF U WANT CHANGE THE ARCHITECTURE U CAN CHANGE BUT FIRST ASK ME 
+
+The architecture should become:
+
+```
+Applications (Chrome, Edge, Games, etc.)
+                │
+                ▼
+      Windows Network Stack
+                │
+                ▼
+Windows Filtering Platform (WFP)
+                │
+                ▼
+      My DPI Engine
+                │
+      ┌─────────┴─────────┐
+      ▼                   ▼
+   ALLOW               BLOCK
+      │                   │
+      ▼                   ▼
+ Internet            Packet Dropped
+```
+
+The project should no longer depend on Wireshark or `.pcap` files for normal operation.
+
+---
+
+# Features to Implement
+
+## 1. Live Packet Capture
+
+Replace offline packet reading with real-time packet interception.
+
+Every outgoing and incoming packet should be inspected.
+
+---
+
+## 2. Real Rule Engine
+
+Support configurable rules such as:
+
+* Block IP addresses
+* Block CIDR ranges
+* Block domains
+* Block websites
+* Block ports
+* Block protocols
+* Allow specific rules
+* Rule priority
+* Enable/Disable rules
+
+---
+
+## 3. Website Blocking
+
+Examples:
+
+* youtube.com
+* facebook.com
+* instagram.com
+* adult websites
+* gambling websites
+
+The firewall should block these before the browser loads them.
+
+---
+
+## 4. IP Blocking
+
+Example:
+
+Block
+
+```
+192.168.1.50
+```
+
+or
+
+```
+142.250.x.x
+```
+
+---
+
+## 5. Port Blocking
+
+Examples:
+
+* Telnet
+* FTP
+* Any custom port
+
+---
+
+## 6. Packet Logging
+
+Log every blocked packet with:
+
+* Timestamp
+* Source IP
+* Destination IP
+* Port
+* Protocol
+* Rule matched
+* Reason for blocking
+
+---
+
+## 7. Statistics Dashboard
+
+Display:
+
+* Total packets inspected
+* Incoming packets
+* Outgoing packets
+* Allowed packets
+* Blocked packets
+* Top blocked domains
+* Top blocked IPs
+* Traffic per protocol
+
+---
+
+## 8. Firewall Dashboard
+
+Develop a modern desktop GUI (JavaFX preferred) that allows:
+
+* Add rules
+* Edit rules
+* Delete rules
+* Enable/Disable firewall
+* View logs
+* Search logs
+* Clear logs
+* View statistics
+
+---
+
+## 9. Rule Storage
+
+Persist rules in SQLite.
+
+Suggested tables:
+
+* firewall_rules
+* packet_logs
+* blocked_domains
+* blocked_ips
+* blocked_ports
+* firewall_settings
+
+---
+
+## 10. Background Service
+
+The firewall should:
+
+* Start automatically with Windows.
+* Continue running in the background.
+* Continue protecting the system even when the GUI is closed.
+
+---
+
+## 11. Performance
+
+The firewall should be multi-threaded and capable of processing packets efficiently.
+
+Use queues between:
+
+* Packet Capture
+* Packet Parser
+* DPI Engine
+* Rule Engine
+* Logger
+
+---
+
+## 12. Clean Architecture
+
+Organize the project into modules:
+
+* Packet Capture
+* Packet Parser
+* DPI Engine
+* Rule Engine
+* Domain Resolver
+* Logger
+* Statistics Engine
+* Database Layer
+* GUI
+* Windows Integration
+
+Follow SOLID principles and clean architecture.
+
+---
+
+# Expected Outcome
+
+After installation, the software should behave like a lightweight personal firewall.
+
+Example:
+
+User opens Chrome.
+
+Requests:
+
+```
+https://youtube.com
+```
+
+The firewall inspects the request.
+
+If "youtube.com" exists in the blocked rules:
+
+```
+DROP PACKET
+```
+
+The browser should display:
+
+```
+This site can't be reached.
+```
+
+Similarly, if a packet originates from a blocked IP address or matches another blocking rule, it should be prevented from reaching the application.
+
+---
+
+# Development Requirements
+
+* Language: Java 21
+* Build Tool: Maven
+* GUI: JavaFX OR ANY OTHER YOU CAN CHOOSE BUT ASK ME BEFORE IMPLEMNETING   -> YOU CAN TELL ANY OTHER GUI TO ME WHILE CREATING IMPLEMENTATION IF YOU HAVE BETTER BETTER GUI LANGUAGE 
+* Database: YOU CAN CHOOSE 
+* Windows Integration: Windows Filtering Platform (WFP) or another appropriate Windows packet filtering mechanism
+* Logging: Logback or SLF4J
+* Follow object-oriented design and produce production-quality, well-documented code.
+
+Create this as a modular project, implementing one feature at a time, with each module fully tested before moving to the next.
+
+
+
+
+# Desktop Application, Background Service & Installer
+
+This project should be developed as a complete Windows desktop software, not just a Java program.
+
+## Software Components
+
+The application should consist of two independent components:
+
+### 1. Firewall Background Service
+
+This service should:
+
+* Install as a Windows Service.
+* Start automatically when Windows boots.
+* Continue running even if the dashboard is closed.
+* Intercept live network traffic.
+* Apply all firewall and DPI rules.
+* Block or allow packets.
+* Maintain logs and statistics.
+* Consume minimal CPU and memory.
+
+Architecture:
+
+```text
+Windows Startup
+       │
+       ▼
+Firewall Service Starts
+       │
+       ▼
+Intercept Network Traffic
+       │
+       ▼
+DPI Engine
+       │
+       ▼
+Rule Engine
+       │
+ ┌─────┴─────┐
+ ▼           ▼
+ALLOW     BLOCK
+```
+
+The firewall service should never depend on the dashboard being open.
+
+---
+
+### 2. Firewall Dashboard
+
+Develop a modern JavaFX desktop dashboard that communicates with the background firewall service.
+
+The dashboard should allow users to:
+
+* View firewall status (Running / Stopped)
+* Start or Stop the firewall
+* Enable or Disable packet filtering
+* View live packet statistics
+* View incoming and outgoing traffic
+* View blocked packets
+* View blocked websites
+* View blocked IP addresses
+* Add/Edit/Delete firewall rules
+* Enable or Disable rules
+* Search logs
+* Export logs
+* Configure settings
+* View CPU, Memory and Network usage of the firewall
+* View recent alerts
+
+The dashboard should display live updates while the firewall service is running.
+
+Example Dashboard Sections:
+
+* Firewall Status
+* Traffic Statistics
+* Packet Monitor
+* Rules
+* Logs
+* Alerts
+* Settings
+
+---
+
+# Communication
+
+The dashboard should communicate with the firewall service using a clean IPC mechanism (such as localhost sockets, named pipes, or another appropriate Windows IPC method).
+
+The dashboard should never inspect packets directly. All packet processing should occur inside the firewall service.
+
+---
+
+# Installer
+
+Provide a professional Windows installer.
+
+The installer should:
+
+* Install the firewall service.
+* Install the JavaFX desktop dashboard.
+* Register the Windows Service.
+* Request Administrator permission when required.
+* Add a Start Menu shortcut.
+* Optionally create a Desktop shortcut.
+* Configure the firewall service to start automatically with Windows.
+* Support clean uninstall.
+
+After installation, the user should simply open the **Firewall Dashboard** from the Start Menu while the background firewall service continues protecting the computer.
+
+---
+
+# Final User Experience
+
+After installation:
+
+1. User installs **Bunde Firewall**.
+2. Windows automatically starts the Firewall Service.
+3. The Firewall Service continuously monitors live network traffic.
+4. The user opens the Firewall Dashboard from the Start Menu.
+5. The dashboard displays:
+
+   * Live packet statistics
+   * Firewall status
+   * Logs
+   * Rules
+   * Alerts
+6. If the user closes the dashboard, the Firewall Service must continue protecting the computer in the background.
+7. When Windows restarts, the Firewall Service should automatically start again without requiring the user to open the dashboard.
+

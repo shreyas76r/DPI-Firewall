@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="Byte Reading Utilities" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-07-24T10:26:49.626Z" hostname="BLACK-WINE" time="0.005">
+  <properties/>
+  <testcase name="readUint16 should correctly read big-endian 16-bit values" classname="com.bunde.parser.PacketParserTest$ByteReadingTests" time="0.002"/>
+  <testcase name="readUint32 should correctly read big-endian 32-bit values" classname="com.bunde.parser.PacketParserTest$ByteReadingTests" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
