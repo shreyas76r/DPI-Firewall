@@ -87,8 +87,8 @@ public class PacketPipeline {
         worker = new PacketWorker(ruleEngine, statsEngine, packetLogger, liveFeedHandler);
 
         // Create the WinDivert capture engine
-        // Filter "!loopback" captures all IPv4 and IPv6 traffic (excluding local loopback)
-        captureEngine = new WinDivertCapture(captureThreads, "!loopback");
+        // Filter "true" captures all traffic. Loopback traffic is skipped in PacketWorker.
+        captureEngine = new WinDivertCapture(captureThreads, "true");
 
         // Set the callback: for each captured packet, run the DPI pipeline
         captureEngine.setCallback((packetData, length, direction) ->

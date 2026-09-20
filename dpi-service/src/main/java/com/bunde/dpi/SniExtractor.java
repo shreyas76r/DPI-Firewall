@@ -249,6 +249,7 @@ public class SniExtractor {
      * @return true if this appears to be a TLS Client Hello
      */
     public static boolean isTLSClientHello(byte[] data, int offset, int length) {
+        // Need at least: 5 (TLS record header) + 4 (handshake header) + 2 (version) = 11 bytes
         if (length < 11) return false;
 
         // Check Content Type = Handshake (0x16)

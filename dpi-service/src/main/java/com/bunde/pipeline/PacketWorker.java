@@ -42,6 +42,21 @@ public class PacketWorker {
     private final LiveFeedHandler liveFeedHandler;
     private final ConnectionTracker connectionTracker;
 
+    /** Diagnostic counter: total packets seen by this worker */
+    private volatile long diagPacketCount = 0;
+    private volatile long diagSniFound = 0;
+    private volatile long diagTcpCount = 0;
+    private volatile long diagUdpCount = 0;
+    private volatile long diagTcp443Early = 0;
+    private volatile long diagUdp443Early = 0;
+    private volatile long diagQuicDropped = 0;
+    private volatile long diagParseNull = 0;
+    private volatile long diagLoopback = 0;
+    private volatile long diagSniReassembled = 0;
+    private volatile long diagDnsLearned = 0;
+    private volatile long diagIpMapped = 0;
+    private volatile long lastDiagLog = System.currentTimeMillis();
+
     public PacketWorker(RuleEngine ruleEngine,
                         StatisticsEngine statsEngine,
                         PacketLogger packetLogger,
@@ -51,35 +66,71 @@ public class PacketWorker {
         this.packetLogger = packetLogger;
         this.liveFeedHandler = liveFeedHandler;
         // Each worker has its own ConnectionTracker to avoid lock contention
-        this.connectionTracker = new ConnectionTracker(10000);
+        this.connectionTracker = new ConnectionTracker(0, 10000);
     }
 
     public void resetConnectionTracker() {
         if (connectionTracker != null) {
             connectionTracker.clear();
         }
-        DomainIpMapper.clear();
     }
 
     public PacketAction processPacket(byte[] data, int length, PacketDirection direction) {
+        diagPacketCount++;
+
+        // Periodic diagnostic log every 10 seconds
+        long now = System.currentTimeMillis();
+        if (now - lastDiagLog > 10_000) {
+            log.info("[DIAG] total={}, parseNull={}, loopback={}, tcp={}, udp={}, tcp443={}, udp443={}, "
+                   + "quicDrop={}, sniFound={} (reassembled={}), dnsLearned={}, ipMapped={}",
+                diagPacketCount, diagParseNull, diagLoopback, diagTcpCount, diagUdpCount,
+                diagTcp443Early, diagUdp443Early, diagQuicDropped, diagSniFound,
+                diagSniReassembled, diagDnsLearned, diagIpMapped);
+            lastDiagLog = now;
+        }
+
         // --- Stage 1: PARSE ---
         ParsedPacket packet = PacketParser.parse(data, length);
         if (packet == null) {
+            diagParseNull++;
             statsEngine.recordPacket(length, true);
             return PacketAction.FORWARD;
         }
         packet.setDirection(direction);
+
+        // Track protocol distribution right after parse
+        if (packet.hasTcp()) {
+            diagTcpCount++;
+            if (packet.getDstPort() == 443 || packet.getSrcPort() == 443) {
+                diagTcp443Early++;
+            }
+        }
+        if (packet.hasUdp()) {
+            diagUdpCount++;
+            if (packet.getDstPort() == 443 || packet.getSrcPort() == 443) {
+                diagUdp443Early++;
+            }
+        }
 
         // Forward loopback traffic (127.x.x.x / ::1) immediately to avoid breaking local services
         String srcIp = packet.getSrcIp();
         String dstIp = packet.getDstIp();
         if ((srcIp != null && (srcIp.startsWith("127.") || srcIp.equals("::1"))) ||
             (dstIp != null && (dstIp.startsWith("127.") || dstIp.equals("::1")))) {
+            diagLoopback++;
             statsEngine.recordPacket(length, true);
             return PacketAction.FORWARD;
         }
 
-        // --- Stage 2: CONNECTION TRACKING (Fast Path) ---
+        // --- Stage 2: QUIC BLOCKING ---
+        // Block QUIC (UDP 443) to force browser fallback to TCP TLS where SNI can be inspected
+        if (packet.hasUdp() && (packet.getDstPort() == 443 || packet.getSrcPort() == 443)) {
+            diagQuicDropped++;
+            statsEngine.recordPacket(length, false);
+            return PacketAction.DROP;
+        }
+
+        // --- Stage 3: CONNECTION TRACKING ---
         FiveTuple tuple = FiveTuple.from(packet);
         if (tuple == null) {
             statsEngine.recordPacket(length, true);
@@ -92,49 +143,46 @@ public class PacketWorker {
             conn.setState(ConnectionState.ESTABLISHED);
         }
 
-        // If connection is already blocked, drop immediately (Fast Path)
+        // If connection is already BLOCKED, drop immediately (Fast Path)
         if (conn.getState() == ConnectionState.BLOCKED) {
             statsEngine.recordPacket(length, false);
             return PacketAction.DROP;
         }
 
+        // --- Stage 4: DPI (Deep Packet Inspection) ---
+        // Only extract domain if not yet known for this connection
         String domain = conn.getDomain();
         AppType appType = conn.getAppType();
 
-        // --- Stage 3: DPI (Deep Packet Inspection) ---
-        // Block QUIC (UDP 443) to force browser fallback to TCP TLS where SNI can be inspected
-        if (packet.hasUdp() && (packet.getDstPort() == 443 || packet.getSrcPort() == 443)) {
-            statsEngine.recordPacket(length, false);
-            return PacketAction.DROP;
-        }
+        if (domain == null || domain.isEmpty()) {
+            domain = extractDomain(packet, conn);
 
-        // If domain not yet known for this connection, inspect packet or check IP mapper
-        if (domain == null) {
-            domain = extractDomain(packet);
-            if (domain != null) {
-                if (packet.getDstIp() != null) DomainIpMapper.bind(packet.getDstIp(), domain);
-                if (packet.getSrcIp() != null) DomainIpMapper.bind(packet.getSrcIp(), domain);
+            if (domain == null || domain.isEmpty()) {
+                // No domain in this packet. Fall back to what earlier DNS answers and
+                // TLS handshakes taught us about these addresses. This is what catches
+                // Encrypted Client Hello, resumed sessions and pooled HTTP/2 connections,
+                // none of which repeat the hostname on the wire.
+                String mapped = DomainIpMapper.getDomain(packet.getDstIp());
+                if (mapped == null) mapped = DomainIpMapper.getDomain(packet.getSrcIp());
+                if (mapped != null) {
+                    domain = mapped;
+                    diagIpMapped++;
+                }
+            }
+
+            if (domain != null && !domain.isEmpty()) {
                 appType = AppClassifier.classify(domain);
                 connectionTracker.classifyConnection(conn, appType, domain);
                 if (appType != AppType.UNKNOWN) {
                     statsEngine.recordApp(appType.name());
                 }
-            } else {
-                // Check if IP is mapped to a previously extracted domain
-                String cachedDomain = DomainIpMapper.getDomain(packet.getDstIp());
-                if (cachedDomain == null) {
-                    cachedDomain = DomainIpMapper.getDomain(packet.getSrcIp());
-                }
-                if (cachedDomain != null) {
-                    domain = cachedDomain;
-                    appType = AppClassifier.classify(domain);
-                    connectionTracker.classifyConnection(conn, appType, domain);
-                }
             }
         }
 
-        // --- Stage 4: EVALUATE against rules ---
-        // Always evaluate, but domain is now cached per-connection
+        // --- Stage 5: EVALUATE against rules ---
+        // Evaluate every packet, with or without a domain. Rules on IP, CIDR, port and
+        // protocol match on header fields alone, so gating this on a successful domain
+        // extraction would leave those rule types permanently unenforced.
         MatchResult result = ruleEngine.evaluate(
             packet.getSrcIp(),
             packet.getDstIp(),
@@ -148,23 +196,30 @@ public class PacketWorker {
         boolean blocked = (verdict == PacketAction.DROP);
 
         if (blocked) {
-            log.info("[FIREWALL BLOCK] Dropped packet to domain: {} (IP: {}) - Rule: {}",
-                domain != null ? domain : "Unknown",
-                packet.getDstIp(),
+            log.info("[FIREWALL BLOCK] {}:{} -> {}:{} domain={} rule={}",
+                packet.getSrcIp(), packet.getSrcPort(),
+                packet.getDstIp(), packet.getDstPort(),
+                domain != null ? domain : "-",
                 result.getMatchedRule() != null ? result.getMatchedRule().getName() : "Rule");
             if (conn.getState() != ConnectionState.BLOCKED) {
                 connectionTracker.blockConnection(conn);
             }
+
+            // Ask the capture layer to reset the connection, but only once per flow:
+            // a blocked connection retransmits several times and one reset is enough.
+            if (packet.hasTcp() && conn.claimReset()) {
+                verdict = PacketAction.DROP_RESET;
+            }
         }
 
-        // --- Stage 5: UPDATE STATS ---
+        // --- Stage 6: UPDATE STATS ---
         statsEngine.recordPacket(length, !blocked);
         if (packet.getProtocol() == 6) statsEngine.recordTcp();
         else if (packet.getProtocol() == 17) statsEngine.recordUdp();
         else if (packet.getProtocol() == 1) statsEngine.recordIcmp();
         else statsEngine.recordOther();
 
-        // --- Stage 6: LOG (async) ---
+        // --- Stage 7: LOG (async) ---
         if (blocked || packetLogger.shouldLogAllowed()) {
             packetLogger.log(
                 Instant.now().toString(),
@@ -183,7 +238,7 @@ public class PacketWorker {
             );
         }
 
-        // --- Stage 7: NOTIFY dashboard ---
+        // --- Stage 8: NOTIFY dashboard ---
         if (liveFeedHandler != null) {
             Map<String, Object> event = new LinkedHashMap<>();
             event.put("timestamp", Instant.now().toString());
@@ -220,7 +275,7 @@ public class PacketWorker {
      * 
      * The DPI extractors work on rawData starting at payloadOffset.
      */
-    private String extractDomain(ParsedPacket packet) {
+    private String extractDomain(ParsedPacket packet, Connection conn) {
         byte[] rawData = packet.getRawData();
         int payloadOffset = packet.getPayloadOffset();
         int payloadLength = packet.getPayloadLength();
@@ -229,22 +284,91 @@ public class PacketWorker {
             return null;
         }
 
-        // Try TLS SNI (any TCP payload containing TLS Client Hello)
+        // --- TLS SNI, reassembled across TCP segments when needed ---
         if (packet.hasTcp()) {
-            Optional<String> sni = SniExtractor.extract(rawData, payloadOffset, payloadLength);
-            if (sni.isPresent()) return sni.get();
+            String sni = extractSni(packet, conn, rawData, payloadOffset, payloadLength);
+            if (sni != null) {
+                // The peer of a TLS handshake is the real content server, so it is safe
+                // to remember that this address serves this hostname.
+                String serverIp = packet.getDirection() == PacketDirection.OUTBOUND
+                    ? packet.getDstIp() : packet.getSrcIp();
+                DomainIpMapper.bind(serverIp, sni);
+                log.info("Extracted TLS SNI: {} (server={})", sni, serverIp);
+                return sni;
+            }
         }
 
-        // Try DNS (port 53)
+        // --- DNS (port 53) ---
         if (packet.hasUdp() && (packet.getSrcPort() == 53 || packet.getDstPort() == 53)) {
+            // Responses tell us which addresses a hostname resolves to. Bind those, NOT
+            // the resolver's own address - binding the resolver would tar every later
+            // DNS lookup with whichever hostname happened to be asked for first.
+            Optional<DnsExtractor.DnsAnswer> answer =
+                DnsExtractor.extractResponse(rawData, payloadOffset, payloadLength);
+            if (answer.isPresent()) {
+                for (String ip : answer.get().getAddresses()) {
+                    DomainIpMapper.bind(ip, answer.get().getDomain());
+                }
+                diagDnsLearned++;
+                return answer.get().getDomain();
+            }
+
             Optional<String> dns = DnsExtractor.extractQuery(rawData, payloadOffset, payloadLength);
-            if (dns.isPresent()) return dns.get();
+            if (dns.isPresent()) {
+                return dns.get();
+            }
         }
 
-        // Try HTTP Host header (port 80)
-        if (packet.hasTcp() && packet.getDstPort() == 80) {
+        // --- HTTP Host header (plaintext HTTP) ---
+        if (packet.hasTcp() && (packet.getDstPort() == 80 || packet.getSrcPort() == 80)) {
             Optional<String> host = HttpHostExtractor.extract(rawData, payloadOffset, payloadLength);
-            if (host.isPresent()) return host.get();
+            if (host.isPresent()) {
+                if (packet.getDirection() == PacketDirection.OUTBOUND) {
+                    DomainIpMapper.bind(packet.getDstIp(), host.get());
+                }
+                return host.get();
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Pull the SNI out of a TLS Client Hello, reassembling it if the browser split it
+     * across several TCP segments.
+     *
+     * Chrome and Edge now offer a post-quantum key share by default, which pushes the
+     * Client Hello past 1460 bytes. The hostname frequently lands in the second segment,
+     * and that segment carries no TLS record header of its own - parsed alone it looks
+     * like meaningless bytes. Inspecting segments in isolation therefore misses the SNI
+     * for most large sites, and a firewall that never learns the hostname never blocks it.
+     */
+    private String extractSni(ParsedPacket packet, Connection conn,
+                              byte[] rawData, int payloadOffset, int payloadLength) {
+
+        // Fast path: the whole Client Hello arrived in one segment
+        Optional<String> direct = SniExtractor.extract(rawData, payloadOffset, payloadLength);
+        if (direct.isPresent()) {
+            conn.finishHandshake();
+            diagSniFound++;
+            return direct.get();
+        }
+
+        // Only the client sends a Client Hello. Feeding server bytes into the same
+        // buffer would interleave two streams and corrupt the reassembly.
+        if (packet.getDirection() != PacketDirection.OUTBOUND) return null;
+        if (conn.isHandshakeComplete()) return null;
+
+        byte[] buffered = conn.appendHandshakeBytes(
+            rawData, payloadOffset, payloadLength, packet.getSeqNumber());
+        if (buffered == null) return null;
+
+        Optional<String> sni = SniExtractor.extract(buffered, 0, conn.getHandshakeLength());
+        if (sni.isPresent()) {
+            conn.finishHandshake();
+            diagSniFound++;
+            diagSniReassembled++;
+            return sni.get();
         }
 
         return null;

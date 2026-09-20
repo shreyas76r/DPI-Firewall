@@ -68,6 +68,12 @@ public class DnsExtractor {
     /** Maximum label length (per RFC 1035: 63 characters) */
     private static final int MAX_LABEL_LENGTH = 63;
 
+    /** DNS record type for an IPv4 address */
+    private static final int TYPE_A = 1;
+
+    /** DNS record type for an IPv6 address */
+    private static final int TYPE_AAAA = 28;
+
     /**
      * Extract the queried domain name from a DNS query packet.
      * 
@@ -207,5 +213,116 @@ public class DnsExtractor {
         String domainStr = domain.toString().toLowerCase();
         log.info("Extracted DNS query: {}", domainStr);
         return Optional.of(domainStr);
+    }
+
+    // =========================================================================
+    // DNS Response parsing (domain -> IP learning)
+    // =========================================================================
+
+    /**
+     * Result of parsing a DNS response: the queried name plus every A/AAAA
+     * address the resolver returned for it.
+     */
+    public static final class DnsAnswer {
+        private final String domain;
+        private final java.util.List<String> addresses;
+
+        DnsAnswer(String domain, java.util.List<String> addresses) {
+            this.domain = domain;
+            this.addresses = addresses;
+        }
+
+        public String getDomain() { return domain; }
+        public java.util.List<String> getAddresses() { return addresses; }
+    }
+
+    /**
+     * Extract the queried name and the resolved A/AAAA addresses from a DNS response.
+     *
+     * WHY THIS MATTERS:
+     * -----------------
+     * SNI only appears in the TLS Client Hello. It is absent when the client uses
+     * Encrypted Client Hello, reuses a pooled HTTP/2 connection, or resumes a session.
+     * Watching DNS *responses* lets us learn that youtube.com lives at a set of IPs,
+     * so later packets to those IPs can still be matched against domain rules.
+     *
+     * @return the answer, or empty if this is not a DNS response with usable records
+     */
+    public static Optional<DnsAnswer> extractResponse(byte[] data, int offset, int length) {
+        if (length < DNS_HEADER_SIZE + 5) return Optional.empty();
+
+        try {
+            int flags = PacketParser.readUint16(data, offset + 2);
+            // QR bit must be 1 (response) and RCODE must be 0 (no error)
+            if ((flags & 0x8000) == 0) return Optional.empty();
+            if ((flags & 0x000F) != 0) return Optional.empty();
+
+            int questionCount = PacketParser.readUint16(data, offset + 4);
+            int answerCount = PacketParser.readUint16(data, offset + 6);
+            if (questionCount < 1 || answerCount < 1) return Optional.empty();
+
+            int end = offset + length;
+            int pos = offset + DNS_HEADER_SIZE;
+
+            // --- Question section: read the name, then skip QTYPE + QCLASS ---
+            Optional<String> queried = parseDomainName(data, pos, end);
+            if (queried.isEmpty()) return Optional.empty();
+
+            pos = skipName(data, pos, end);
+            if (pos < 0 || pos + 4 > end) return Optional.empty();
+            pos += 4;
+
+            // Skip any remaining questions
+            for (int q = 1; q < questionCount; q++) {
+                pos = skipName(data, pos, end);
+                if (pos < 0 || pos + 4 > end) return Optional.empty();
+                pos += 4;
+            }
+
+            // --- Answer section ---
+            java.util.List<String> addresses = new java.util.ArrayList<>();
+            for (int i = 0; i < answerCount; i++) {
+                pos = skipName(data, pos, end);
+                if (pos < 0 || pos + 10 > end) break;
+
+                int type = PacketParser.readUint16(data, pos);
+                int rdLength = PacketParser.readUint16(data, pos + 8);
+                pos += 10;
+                if (pos + rdLength > end) break;
+
+                if (type == TYPE_A && rdLength == 4) {
+                    addresses.add(PacketParser.formatIPv4(PacketParser.readUint32(data, pos)));
+                } else if (type == TYPE_AAAA && rdLength == 16) {
+                    addresses.add(PacketParser.formatIPv6(data, pos));
+                }
+                // CNAME (type 5) records are skipped: the following answer carries the address
+                pos += rdLength;
+            }
+
+            if (addresses.isEmpty()) return Optional.empty();
+            return Optional.of(new DnsAnswer(queried.get(), addresses));
+
+        } catch (ArrayIndexOutOfBoundsException e) {
+            log.trace("Malformed DNS response: {}", e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Advance past a DNS name, handling compression pointers.
+     * A pointer (top two bits set) always terminates the name in place and is 2 bytes wide.
+     *
+     * @return the offset just past the name, or -1 if the name is malformed
+     */
+    private static int skipName(byte[] data, int pos, int end) {
+        while (pos < end) {
+            int labelLen = data[pos] & 0xFF;
+            if (labelLen == 0) return pos + 1;
+            if ((labelLen & 0xC0) == 0xC0) {
+                return (pos + 2 <= end) ? pos + 2 : -1;
+            }
+            pos += 1 + labelLen;
+        }
+        return -1;
     }
 }

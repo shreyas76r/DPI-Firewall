@@ -42,6 +42,35 @@ public class WinDivertAddress extends Structure {
         return (layerEventFlags & 0x00100000) != 0;  // Bit 20
     }
 
+    public void setOutbound(boolean outbound) {
+        if (outbound) {
+            layerEventFlags |= 0x00020000;
+        } else {
+            layerEventFlags &= ~0x00020000;
+        }
+    }
+
+    /**
+     * Mark the IP/TCP/UDP checksums as invalid so WinDivert recomputes them
+     * (or so the stack does not trust stale values on a hand-crafted packet).
+     */
+    public void clearChecksumFlags() {
+        layerEventFlags &= ~0x00E00000;  // Bits 21..23: IPChecksum, TCPChecksum, UDPChecksum
+    }
+
+    /**
+     * Copy this address, so an injected packet can carry a modified direction
+     * without disturbing the address of the packet being processed.
+     */
+    public WinDivertAddress copy() {
+        WinDivertAddress c = new WinDivertAddress();
+        c.timestamp = this.timestamp;
+        c.layerEventFlags = this.layerEventFlags;
+        c.reserved2 = this.reserved2;
+        System.arraycopy(this.reserved3, 0, c.reserved3, 0, this.reserved3.length);
+        return c;
+    }
+
     public PacketDirection getDirection() {
         return isOutbound() ? PacketDirection.OUTBOUND : PacketDirection.INBOUND;
     }

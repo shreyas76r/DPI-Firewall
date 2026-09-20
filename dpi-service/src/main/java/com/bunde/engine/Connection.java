@@ -19,7 +19,7 @@ public class Connection {
     private final FiveTuple tuple;
     private volatile ConnectionState state = ConnectionState.NEW;
     private volatile AppType appType = AppType.UNKNOWN;
-    private volatile String domain = "";       // SNI or HTTP Host or DNS query
+    private volatile String domain = null;     // SNI or HTTP Host or DNS query
     private volatile PacketAction action = PacketAction.FORWARD;
 
     // Traffic statistics
@@ -31,6 +31,23 @@ public class Connection {
     // Timestamps
     private final Instant firstSeen;
     private volatile Instant lastSeen;
+
+    // TLS Client Hello reassembly.
+    // Chrome/Edge send a post-quantum key share, which pushes the Client Hello past
+    // one TCP segment. The SNI extension often lands in the second segment, which has
+    // no TLS record header of its own, so it cannot be parsed on its own. We buffer the
+    // first few KB of the client's byte stream until the Client Hello is complete.
+    private byte[] handshakeBuffer;
+    private int handshakeLength = 0;
+    private boolean handshakeComplete = false;
+    private long handshakeNextSeq = -1L;
+
+    /** Set once a TCP reset has been injected for this flow */
+    private final java.util.concurrent.atomic.AtomicBoolean resetSent =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /** Never buffer more than this per connection (a Client Hello is far smaller) */
+    public static final int MAX_HANDSHAKE_BUFFER = 8192;
 
     // TCP state tracking
     private boolean synSeen = false;
@@ -94,6 +111,83 @@ public class Connection {
     public boolean isStale(long timeoutSeconds) {
         return Instant.now().getEpochSecond() - lastSeen.getEpochSecond() > timeoutSeconds;
     }
+
+    /**
+     * Claim the right to send the single TCP reset for this connection.
+     *
+     * @return true for the first caller only
+     */
+    public boolean claimReset() {
+        return resetSent.compareAndSet(false, true);
+    }
+
+    // === TLS Handshake Reassembly ===
+
+    /**
+     * Append client-to-server payload bytes to the handshake reassembly buffer.
+     *
+     * Called only until the Client Hello has been parsed (or the buffer fills up),
+     * after which buffering stops and the connection costs no extra memory.
+     *
+     * @return the accumulated bytes, or null if this connection is no longer buffering
+     */
+    public synchronized byte[] appendHandshakeBytes(byte[] data, int offset, int length, long seq) {
+        if (handshakeComplete || length <= 0) return null;
+
+        if (handshakeBuffer == null) {
+            // Only start buffering if the stream opens with a TLS handshake record (0x16).
+            // Anything else (HTTP, SSH, raw data) can never contain an SNI.
+            if ((data[offset] & 0xFF) != 0x16) {
+                handshakeComplete = true;
+                return null;
+            }
+            handshakeBuffer = new byte[Math.min(MAX_HANDSHAKE_BUFFER, Math.max(length * 2, 2048))];
+            handshakeNextSeq = seq;
+        }
+
+        // Use TCP sequence numbers to keep the reassembled stream honest.
+        // A retransmission repeats bytes we already hold: re-parse what we have
+        // rather than appending them twice and corrupting the buffer.
+        if (seq != handshakeNextSeq) {
+            if (seqLessOrEqual(seq, handshakeNextSeq)) {
+                return handshakeBuffer;   // duplicate or overlap - already covered
+            }
+            return null;                  // gap: a segment is missing, cannot reassemble yet
+        }
+
+        int copyLen = Math.min(length, MAX_HANDSHAKE_BUFFER - handshakeLength);
+        if (copyLen <= 0) {
+            // Buffer is full and we still have not found an SNI — give up on this flow
+            handshakeComplete = true;
+            return null;
+        }
+
+        if (handshakeLength + copyLen > handshakeBuffer.length) {
+            handshakeBuffer = java.util.Arrays.copyOf(handshakeBuffer, handshakeLength + copyLen);
+        }
+
+        System.arraycopy(data, offset, handshakeBuffer, handshakeLength, copyLen);
+        handshakeLength += copyLen;
+        handshakeNextSeq = (handshakeNextSeq + copyLen) & 0xFFFFFFFFL;
+        return handshakeBuffer;
+    }
+
+    /** Compare 32-bit TCP sequence numbers, tolerating wraparound. */
+    private static boolean seqLessOrEqual(long a, long b) {
+        return ((int) (a - b)) <= 0;
+    }
+
+    public synchronized int getHandshakeLength() { return handshakeLength; }
+
+    /** Stop buffering and release the reassembly buffer. */
+    public synchronized void finishHandshake() {
+        handshakeComplete = true;
+        handshakeBuffer = null;
+        handshakeLength = 0;
+        handshakeNextSeq = -1L;
+    }
+
+    public synchronized boolean isHandshakeComplete() { return handshakeComplete; }
 
     // === TCP State ===
 

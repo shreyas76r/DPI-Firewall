@@ -123,8 +123,8 @@ public class ConnectionTracker {
         existing = connections.get(reverse);
         if (existing != null) {
             // Store a reference from this direction too for future fast lookups
-            connections.put(tuple, existing);
-            return existing;
+            Connection raced = connections.putIfAbsent(tuple, existing);
+            return raced != null ? raced : existing;
         }
 
         // ─── Create a new connection ───
@@ -133,8 +133,14 @@ public class ConnectionTracker {
             evictStalest();
         }
 
+        // putIfAbsent, not put: two capture threads can race on the first packets of a
+        // flow, and the loser must not hand back a Connection that has been orphaned —
+        // otherwise a BLOCKED verdict recorded on it is silently lost.
         Connection newConn = new Connection(tuple);
-        connections.put(tuple, newConn);
+        Connection raced = connections.putIfAbsent(tuple, newConn);
+        if (raced != null) {
+            return raced;
+        }
         totalConnectionsSeen++;
 
         log.trace("New connection [tracker-{}]: {}", trackerId, tuple);

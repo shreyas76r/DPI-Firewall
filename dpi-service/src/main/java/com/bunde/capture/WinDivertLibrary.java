@@ -181,6 +181,22 @@ public interface WinDivertLibrary extends Library {
                           IntByReference pSendLen, WinDivertAddress pAddr);
 
     /**
+     * Recalculate the checksums of a (possibly modified or hand-crafted) packet.
+     *
+     * We build TCP RST packets from scratch to tear down blocked connections
+     * immediately. Those packets have no valid IP/TCP checksums until this runs,
+     * and the network stack would silently discard them.
+     *
+     * @param pPacket   The packet buffer to fix up (modified in place)
+     * @param packetLen Length of the packet
+     * @param pAddr     Address info for the packet (direction matters)
+     * @param flags     0 = recalculate all checksums
+     * @return true on success
+     */
+    boolean WinDivertHelperCalcChecksums(byte[] pPacket, int packetLen,
+                                         WinDivertAddress pAddr, long flags);
+
+    /**
      * Close the WinDivert handle and stop packet capture.
      * 
      * After this call:

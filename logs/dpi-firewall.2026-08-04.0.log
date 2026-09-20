@@ -1,0 +1,226 @@
+2026-08-04 18:07:27.905 [main] INFO  com.bunde.DpiFirewall - ==========================================
+2026-08-04 18:07:27.919 [main] INFO  com.bunde.DpiFirewall -   DPI Firewall v1.0.0
+2026-08-04 18:07:27.973 [main] INFO  com.bunde.DpiFirewall -   Real-Time Deep Packet Inspection
+2026-08-04 18:07:27.973 [main] INFO  com.bunde.DpiFirewall - ==========================================
+2026-08-04 18:07:27.973 [main] INFO  com.bunde.DpiFirewall - [1/6] Initializing SQLite database...
+2026-08-04 18:07:28.542 [main] INFO  com.bunde.database.DatabaseManager - Database opened: D:\Development\Projects\DPI\dpifirewall.db
+2026-08-04 18:07:28.790 [main] INFO  com.bunde.database.DatabaseManager - Database configured: WAL mode enabled
+2026-08-04 18:07:28.936 [main] INFO  com.bunde.database.DatabaseManager - Database schema created/verified successfully
+2026-08-04 18:07:28.938 [main] INFO  com.bunde.database.DatabaseManager - Database initialization complete
+2026-08-04 18:07:28.938 [main] INFO  com.bunde.DpiFirewall -   SQLite:        Connected (dpifirewall.db)
+2026-08-04 18:07:28.938 [main] INFO  com.bunde.DpiFirewall - [2/6] Loading firewall rules...
+2026-08-04 18:07:28.938 [main] INFO  com.bunde.engine.RuleEngine - Loaded 0 rules into engine
+2026-08-04 18:07:28.938 [main] INFO  com.bunde.DpiFirewall -   Rule Engine:   0 rules loaded
+2026-08-04 18:07:28.938 [main] INFO  com.bunde.DpiFirewall - [3/6] Starting statistics engine...
+2026-08-04 18:07:28.938 [main] INFO  com.bunde.DpiFirewall -   Stats Engine:  Running
+2026-08-04 18:07:28.938 [main] INFO  com.bunde.DpiFirewall - [4/6] Starting async packet logger...
+2026-08-04 18:07:28.949 [main] INFO  com.bunde.logging.PacketLogger - Packet logger started (batch=100, flush=500ms)
+2026-08-04 18:07:28.949 [main] INFO  com.bunde.DpiFirewall -   Packet Logger: Running (async batch mode)
+2026-08-04 18:07:28.949 [main] INFO  com.bunde.DpiFirewall - [5/6] Starting API server...
+2026-08-04 18:07:29.719 [main] INFO  com.bunde.api.ApiServer - API routes registered
+2026-08-04 18:07:29.719 [main] INFO  com.bunde.api.ApiServer - API server started on port 9876
+2026-08-04 18:07:29.719 [main] INFO  com.bunde.api.ApiServer - Dashboard:  http://localhost:9876
+2026-08-04 18:07:29.719 [main] INFO  com.bunde.api.ApiServer - API:        http://localhost:9876/api/status
+2026-08-04 18:07:29.719 [main] INFO  com.bunde.api.ApiServer - WebSocket:  ws://localhost:9876/ws
+2026-08-04 18:07:29.719 [main] INFO  com.bunde.DpiFirewall -   Dashboard:     http://localhost:9876
+2026-08-04 18:07:29.719 [main] INFO  com.bunde.DpiFirewall - [6/6] Starting packet pipeline (WFP bridge)...
+2026-08-04 18:07:29.719 [main] INFO  com.bunde.pipeline.PacketPipeline - Starting packet pipeline...
+2026-08-04 18:07:29.719 [main] INFO  com.bunde.capture.WinDivertCapture - Loading WinDivert library...
+2026-08-04 18:07:29.940 [main] INFO  com.bunde.capture.WinDivertCapture - Opening WinDivert handle with filter: 'true'
+2026-08-04 18:07:30.573 [main] INFO  com.bunde.capture.WinDivertCapture - WinDivert handle opened successfully (handle: 1656)
+2026-08-04 18:07:30.589 [main] INFO  com.bunde.capture.WinDivertCapture - Started 2 WinDivert capture thread(s)
+2026-08-04 18:07:30.591 [windivert-capture-1] INFO  com.bunde.capture.WinDivertCapture - [capture-1] Capture loop started
+2026-08-04 18:07:30.591 [windivert-capture-0] INFO  com.bunde.capture.WinDivertCapture - [capture-0] Capture loop started
+2026-08-04 18:07:30.591 [main] INFO  com.bunde.pipeline.PacketPipeline - Packet pipeline started: 2 capture threads
+2026-08-04 18:07:30.593 [main] INFO  com.bunde.DpiFirewall -   WFP Bridge:    Connected (WinDivert)
+2026-08-04 18:07:30.593 [main] INFO  com.bunde.DpiFirewall -   Packet Engine: Running (2 capture threads)
+2026-08-04 18:07:30.595 [main] INFO  com.bunde.DpiFirewall - ==========================================
+2026-08-04 18:07:30.596 [main] INFO  com.bunde.DpiFirewall -   DPI Firewall v1.0.0
+2026-08-04 18:07:30.597 [main] INFO  com.bunde.DpiFirewall - ==========================================
+2026-08-04 18:07:30.597 [main] INFO  com.bunde.DpiFirewall -   Dashboard:     http://localhost:9876
+2026-08-04 18:07:30.597 [main] INFO  com.bunde.DpiFirewall -   WFP Bridge:    Connected
+2026-08-04 18:07:30.598 [main] INFO  com.bunde.DpiFirewall -   Packet Engine: Running
+2026-08-04 18:07:30.598 [main] INFO  com.bunde.DpiFirewall -   Rule Engine:   0 rules loaded
+2026-08-04 18:07:30.611 [main] INFO  com.bunde.DpiFirewall -   SQLite:        Connected
+2026-08-04 18:07:30.611 [main] INFO  com.bunde.DpiFirewall -   Firewall:      ACTIVE
+2026-08-04 18:07:30.611 [main] INFO  com.bunde.DpiFirewall - ==========================================
+2026-08-04 18:07:30.611 [main] INFO  com.bunde.DpiFirewall -   Press Ctrl+C to stop.
+2026-08-04 18:07:30.614 [main] INFO  com.bunde.DpiFirewall - Opening dashboard: http://localhost:9876
+2026-08-04 18:08:11.367 [JettyServerThreadPool-19] INFO  com.bunde.database.RuleRepository - Rule inserted: Rule[#1 'Block youtube' BLOCK_DOMAIN BLOCK 'www.youtube.com' pri=100 enabled=true hits=0]
+2026-08-04 18:08:11.400 [JettyServerThreadPool-19] INFO  com.bunde.engine.RuleEngine - Rule added: Rule[#1 'Block youtube' BLOCK_DOMAIN BLOCK 'www.youtube.com' pri=100 enabled=true hits=0]
+2026-08-04 18:08:11.413 [JettyServerThreadPool-19] INFO  com.bunde.DpiFirewall - Rule change detected: resetting flow connection tracker
+2026-08-04 18:08:11.419 [JettyServerThreadPool-19] INFO  com.bunde.api.routes.RuleRoutes - Rule created via API: Rule[#1 'Block youtube' BLOCK_DOMAIN BLOCK 'www.youtube.com' pri=100 enabled=true hits=0]
+2026-08-04 18:09:38.634 [JettyServerThreadPool-24] INFO  com.bunde.database.RuleRepository - Rule inserted: Rule[#2 'block google' BLOCK_DOMAIN BLOCK 'googl.com' pri=100 enabled=true hits=0]
+2026-08-04 18:09:38.648 [JettyServerThreadPool-24] INFO  com.bunde.engine.RuleEngine - Rule added: Rule[#2 'block google' BLOCK_DOMAIN BLOCK 'googl.com' pri=100 enabled=true hits=0]
+2026-08-04 18:09:38.650 [JettyServerThreadPool-24] INFO  com.bunde.DpiFirewall - Rule change detected: resetting flow connection tracker
+2026-08-04 18:09:38.650 [JettyServerThreadPool-24] INFO  com.bunde.api.routes.RuleRoutes - Rule created via API: Rule[#2 'block google' BLOCK_DOMAIN BLOCK 'googl.com' pri=100 enabled=true hits=0]
+2026-08-04 18:12:31.470 [shutdown-hook] INFO  com.bunde.DpiFirewall - Shutdown signal received...
+2026-08-04 18:12:31.470 [shutdown-hook] INFO  com.bunde.DpiFirewall - Stopping DPI Firewall...
+2026-08-04 18:12:31.470 [shutdown-hook] INFO  com.bunde.pipeline.PacketPipeline - Stopping packet pipeline...
+2026-08-04 18:12:31.470 [shutdown-hook] INFO  com.bunde.capture.WinDivertCapture - Stopping WinDivert capture...
+2026-08-04 18:12:31.470 [windivert-capture-0] INFO  com.bunde.capture.WinDivertCapture - [capture-0] Capture loop stopped
+2026-08-04 18:12:31.470 [windivert-capture-1] INFO  com.bunde.capture.WinDivertCapture - [capture-1] Capture loop stopped
+2026-08-04 18:12:31.479 [shutdown-hook] INFO  com.bunde.capture.WinDivertCapture - WinDivert capture stopped. Stats: captured=202097, forwarded=202541, dropped=638, errors=0
+2026-08-04 18:12:31.479 [shutdown-hook] INFO  com.bunde.pipeline.PacketPipeline - Packet pipeline stopped
+2026-08-04 18:12:31.723 [shutdown-hook] INFO  com.bunde.api.ApiServer - API server stopped
+2026-08-04 18:12:31.724 [shutdown-hook] INFO  com.bunde.logging.PacketLogger - Packet logger stopped
+2026-08-04 18:12:31.852 [shutdown-hook] INFO  com.bunde.database.DatabaseManager - Database connection closed
+2026-08-04 18:12:31.853 [shutdown-hook] INFO  com.bunde.DpiFirewall - DPI Firewall stopped.
+2026-08-04 18:12:53.391 [main] INFO  com.bunde.DpiFirewall - ==========================================
+2026-08-04 18:12:53.405 [main] INFO  com.bunde.DpiFirewall -   DPI Firewall v1.0.0
+2026-08-04 18:12:53.406 [main] INFO  com.bunde.DpiFirewall -   Real-Time Deep Packet Inspection
+2026-08-04 18:12:53.406 [main] INFO  com.bunde.DpiFirewall - ==========================================
+2026-08-04 18:12:53.406 [main] INFO  com.bunde.DpiFirewall - [1/6] Initializing SQLite database...
+2026-08-04 18:12:54.533 [main] INFO  com.bunde.database.DatabaseManager - Database opened: D:\Development\Projects\DPI\dpifirewall.db
+2026-08-04 18:12:54.542 [main] INFO  com.bunde.database.DatabaseManager - Database configured: WAL mode enabled
+2026-08-04 18:12:54.592 [main] INFO  com.bunde.database.DatabaseManager - Database schema created/verified successfully
+2026-08-04 18:12:54.596 [main] INFO  com.bunde.database.DatabaseManager - Database initialization complete
+2026-08-04 18:12:54.596 [main] INFO  com.bunde.DpiFirewall -   SQLite:        Connected (dpifirewall.db)
+2026-08-04 18:12:54.596 [main] INFO  com.bunde.DpiFirewall - [2/6] Loading firewall rules...
+2026-08-04 18:12:54.660 [main] INFO  com.bunde.engine.RuleEngine - Loaded 2 rules into engine
+2026-08-04 18:12:54.665 [main] INFO  com.bunde.DpiFirewall -   Rule Engine:   2 rules loaded
+2026-08-04 18:12:54.665 [main] INFO  com.bunde.DpiFirewall - [3/6] Starting statistics engine...
+2026-08-04 18:12:54.667 [main] INFO  com.bunde.DpiFirewall -   Stats Engine:  Running
+2026-08-04 18:12:54.667 [main] INFO  com.bunde.DpiFirewall - [4/6] Starting async packet logger...
+2026-08-04 18:12:54.672 [main] INFO  com.bunde.logging.PacketLogger - Packet logger started (batch=100, flush=500ms)
+2026-08-04 18:12:54.672 [main] INFO  com.bunde.DpiFirewall -   Packet Logger: Running (async batch mode)
+2026-08-04 18:12:54.672 [main] INFO  com.bunde.DpiFirewall - [5/6] Starting API server...
+2026-08-04 18:12:59.420 [main] INFO  com.bunde.api.ApiServer - API routes registered
+2026-08-04 18:12:59.428 [main] INFO  com.bunde.api.ApiServer - API server started on port 9876
+2026-08-04 18:12:59.428 [main] INFO  com.bunde.api.ApiServer - Dashboard:  http://localhost:9876
+2026-08-04 18:12:59.428 [main] INFO  com.bunde.api.ApiServer - API:        http://localhost:9876/api/status
+2026-08-04 18:12:59.428 [main] INFO  com.bunde.api.ApiServer - WebSocket:  ws://localhost:9876/ws
+2026-08-04 18:12:59.428 [main] INFO  com.bunde.DpiFirewall -   Dashboard:     http://localhost:9876
+2026-08-04 18:12:59.428 [main] INFO  com.bunde.DpiFirewall - [6/6] Starting packet pipeline (WFP bridge)...
+2026-08-04 18:12:59.429 [main] INFO  com.bunde.pipeline.PacketPipeline - Starting packet pipeline...
+2026-08-04 18:12:59.432 [main] INFO  com.bunde.capture.WinDivertCapture - Loading WinDivert library...
+2026-08-04 18:13:00.097 [main] INFO  com.bunde.capture.WinDivertCapture - Opening WinDivert handle with filter: 'true'
+2026-08-04 18:13:00.254 [main] ERROR com.bunde.capture.WinDivertCapture - === WINDIVERT FAILED TO OPEN ===
+2026-08-04 18:13:00.260 [main] ERROR com.bunde.capture.WinDivertCapture - Possible causes:
+2026-08-04 18:13:00.260 [main] ERROR com.bunde.capture.WinDivertCapture -   1. Not running as Administrator (most common)
+2026-08-04 18:13:00.260 [main] ERROR com.bunde.capture.WinDivertCapture -   2. WinDivert.dll not found in the application directory
+2026-08-04 18:13:00.260 [main] ERROR com.bunde.capture.WinDivertCapture -   3. WinDivert64.sys not found in the application directory
+2026-08-04 18:13:00.260 [main] ERROR com.bunde.capture.WinDivertCapture -   4. Another program is using WinDivert with conflicting priority
+2026-08-04 18:13:00.260 [main] ERROR com.bunde.capture.WinDivertCapture -   5. Windows Secure Boot / driver signing is blocking the kernel driver
+2026-08-04 18:13:00.260 [main] ERROR com.bunde.pipeline.PacketPipeline - Failed to initialize WFP bridge (WinDivert)
+2026-08-04 18:13:00.260 [main] ERROR com.bunde.pipeline.PacketPipeline - Make sure you're running as Administrator!
+2026-08-04 18:13:00.260 [main] ERROR com.bunde.pipeline.PacketPipeline - Also ensure WinDivert.dll and WinDivert64.sys are in the working directory
+2026-08-04 18:13:00.260 [main] WARN  com.bunde.DpiFirewall -   WFP Bridge:    FAILED (run as Administrator!)
+2026-08-04 18:13:00.260 [main] WARN  com.bunde.DpiFirewall -   The dashboard and API are still available,
+2026-08-04 18:13:00.260 [main] WARN  com.bunde.DpiFirewall -   but packet capture is disabled.
+2026-08-04 18:13:00.264 [main] INFO  com.bunde.DpiFirewall - ==========================================
+2026-08-04 18:13:00.264 [main] INFO  com.bunde.DpiFirewall -   DPI Firewall v1.0.0
+2026-08-04 18:13:00.264 [main] INFO  com.bunde.DpiFirewall - ==========================================
+2026-08-04 18:13:00.264 [main] INFO  com.bunde.DpiFirewall -   Dashboard:     http://localhost:9876
+2026-08-04 18:13:00.264 [main] INFO  com.bunde.DpiFirewall -   WFP Bridge:    OFFLINE
+2026-08-04 18:13:00.265 [main] INFO  com.bunde.DpiFirewall -   Packet Engine: Disabled
+2026-08-04 18:13:00.265 [main] INFO  com.bunde.DpiFirewall -   Rule Engine:   2 rules loaded
+2026-08-04 18:13:00.265 [main] INFO  com.bunde.DpiFirewall -   SQLite:        Connected
+2026-08-04 18:13:00.265 [main] INFO  com.bunde.DpiFirewall -   Firewall:      API-ONLY MODE
+2026-08-04 18:13:00.265 [main] INFO  com.bunde.DpiFirewall - ==========================================
+2026-08-04 18:13:00.265 [main] INFO  com.bunde.DpiFirewall -   Press Ctrl+C to stop.
+2026-08-04 18:13:00.265 [main] INFO  com.bunde.DpiFirewall - Opening dashboard: http://localhost:9876
+2026-08-04 18:13:32.182 [main] INFO  com.bunde.DpiFirewall - ==========================================
+2026-08-04 18:13:32.182 [main] INFO  com.bunde.DpiFirewall -   DPI Firewall v1.0.0
+2026-08-04 18:13:32.182 [main] INFO  com.bunde.DpiFirewall -   Real-Time Deep Packet Inspection
+2026-08-04 18:13:32.182 [main] INFO  com.bunde.DpiFirewall - ==========================================
+2026-08-04 18:13:32.182 [main] INFO  com.bunde.DpiFirewall - [1/6] Initializing SQLite database...
+2026-08-04 18:13:32.566 [main] INFO  com.bunde.database.DatabaseManager - Database opened: D:\Development\Projects\DPI\dpifirewall.db
+2026-08-04 18:13:32.574 [main] INFO  com.bunde.database.DatabaseManager - Database configured: WAL mode enabled
+2026-08-04 18:13:32.582 [main] INFO  com.bunde.database.DatabaseManager - Database schema created/verified successfully
+2026-08-04 18:13:32.582 [main] INFO  com.bunde.database.DatabaseManager - Database initialization complete
+2026-08-04 18:13:32.589 [main] INFO  com.bunde.DpiFirewall -   SQLite:        Connected (dpifirewall.db)
+2026-08-04 18:13:32.589 [main] INFO  com.bunde.DpiFirewall - [2/6] Loading firewall rules...
+2026-08-04 18:13:32.590 [main] INFO  com.bunde.engine.RuleEngine - Loaded 2 rules into engine
+2026-08-04 18:13:32.590 [main] INFO  com.bunde.DpiFirewall -   Rule Engine:   2 rules loaded
+2026-08-04 18:13:32.590 [main] INFO  com.bunde.DpiFirewall - [3/6] Starting statistics engine...
+2026-08-04 18:13:32.605 [main] INFO  com.bunde.DpiFirewall -   Stats Engine:  Running
+2026-08-04 18:13:32.608 [main] INFO  com.bunde.DpiFirewall - [4/6] Starting async packet logger...
+2026-08-04 18:13:32.624 [main] INFO  com.bunde.logging.PacketLogger - Packet logger started (batch=100, flush=500ms)
+2026-08-04 18:13:32.624 [main] INFO  com.bunde.DpiFirewall -   Packet Logger: Running (async batch mode)
+2026-08-04 18:13:32.624 [main] INFO  com.bunde.DpiFirewall - [5/6] Starting API server...
+2026-08-04 18:13:32.976 [main] ERROR io.javalin.Javalin - Failed to start Javalin
+2026-08-04 18:13:37.817 [shutdown-hook] INFO  com.bunde.DpiFirewall - Shutdown signal received...
+2026-08-04 18:13:37.817 [shutdown-hook] INFO  com.bunde.DpiFirewall - Stopping DPI Firewall...
+2026-08-04 18:13:37.817 [shutdown-hook] INFO  com.bunde.logging.PacketLogger - Packet logger stopped
+2026-08-04 18:13:38.241 [shutdown-hook] INFO  com.bunde.database.DatabaseManager - Database connection closed
+2026-08-04 18:13:38.241 [shutdown-hook] INFO  com.bunde.DpiFirewall - DPI Firewall stopped.
+2026-08-04 18:13:56.616 [main] INFO  com.bunde.DpiFirewall - ==========================================
+2026-08-04 18:13:56.616 [main] INFO  com.bunde.DpiFirewall -   DPI Firewall v1.0.0
+2026-08-04 18:13:56.616 [main] INFO  com.bunde.DpiFirewall -   Real-Time Deep Packet Inspection
+2026-08-04 18:13:56.616 [main] INFO  com.bunde.DpiFirewall - ==========================================
+2026-08-04 18:13:56.616 [main] INFO  com.bunde.DpiFirewall - [1/6] Initializing SQLite database...
+2026-08-04 18:13:56.985 [main] INFO  com.bunde.database.DatabaseManager - Database opened: D:\Development\Projects\DPI\dpifirewall.db
+2026-08-04 18:13:56.993 [main] INFO  com.bunde.database.DatabaseManager - Database configured: WAL mode enabled
+2026-08-04 18:13:57.000 [main] INFO  com.bunde.database.DatabaseManager - Database schema created/verified successfully
+2026-08-04 18:13:57.009 [main] INFO  com.bunde.database.DatabaseManager - Database initialization complete
+2026-08-04 18:13:57.009 [main] INFO  com.bunde.DpiFirewall -   SQLite:        Connected (dpifirewall.db)
+2026-08-04 18:13:57.009 [main] INFO  com.bunde.DpiFirewall - [2/6] Loading firewall rules...
+2026-08-04 18:13:57.027 [main] INFO  com.bunde.engine.RuleEngine - Loaded 2 rules into engine
+2026-08-04 18:13:57.033 [main] INFO  com.bunde.DpiFirewall -   Rule Engine:   2 rules loaded
+2026-08-04 18:13:57.033 [main] INFO  com.bunde.DpiFirewall - [3/6] Starting statistics engine...
+2026-08-04 18:13:57.035 [main] INFO  com.bunde.DpiFirewall -   Stats Engine:  Running
+2026-08-04 18:13:57.035 [main] INFO  com.bunde.DpiFirewall - [4/6] Starting async packet logger...
+2026-08-04 18:13:57.041 [main] INFO  com.bunde.logging.PacketLogger - Packet logger started (batch=100, flush=500ms)
+2026-08-04 18:13:57.041 [main] INFO  com.bunde.DpiFirewall -   Packet Logger: Running (async batch mode)
+2026-08-04 18:13:57.041 [main] INFO  com.bunde.DpiFirewall - [5/6] Starting API server...
+2026-08-04 18:13:57.349 [main] ERROR io.javalin.Javalin - Failed to start Javalin
+2026-08-04 18:14:02.216 [shutdown-hook] INFO  com.bunde.DpiFirewall - Shutdown signal received...
+2026-08-04 18:14:02.216 [shutdown-hook] INFO  com.bunde.DpiFirewall - Stopping DPI Firewall...
+2026-08-04 18:14:02.225 [shutdown-hook] INFO  com.bunde.logging.PacketLogger - Packet logger stopped
+2026-08-04 18:14:02.239 [shutdown-hook] INFO  com.bunde.database.DatabaseManager - Database connection closed
+2026-08-04 18:14:02.239 [shutdown-hook] INFO  com.bunde.DpiFirewall - DPI Firewall stopped.
+2026-08-04 22:31:19.217 [main] INFO  com.bunde.DpiFirewall - ==========================================
+2026-08-04 22:31:19.283 [main] INFO  com.bunde.DpiFirewall -   DPI Firewall v1.0.0
+2026-08-04 22:31:19.283 [main] INFO  com.bunde.DpiFirewall -   Real-Time Deep Packet Inspection
+2026-08-04 22:31:19.286 [main] INFO  com.bunde.DpiFirewall - ==========================================
+2026-08-04 22:31:19.286 [main] INFO  com.bunde.DpiFirewall - [1/6] Initializing SQLite database...
+2026-08-04 22:31:20.433 [main] INFO  com.bunde.database.DatabaseManager - Database opened: D:\Development\Projects\DPI\dpifirewall.db
+2026-08-04 22:31:20.703 [main] INFO  com.bunde.database.DatabaseManager - Database configured: WAL mode enabled
+2026-08-04 22:31:20.714 [main] INFO  com.bunde.database.DatabaseManager - Database schema created/verified successfully
+2026-08-04 22:31:20.716 [main] INFO  com.bunde.database.DatabaseManager - Database initialization complete
+2026-08-04 22:31:20.716 [main] INFO  com.bunde.DpiFirewall -   SQLite:        Connected (dpifirewall.db)
+2026-08-04 22:31:20.716 [main] INFO  com.bunde.DpiFirewall - [2/6] Loading firewall rules...
+2026-08-04 22:31:20.729 [main] INFO  com.bunde.engine.RuleEngine - Loaded 2 rules into engine
+2026-08-04 22:31:20.729 [main] INFO  com.bunde.DpiFirewall -   Rule Engine:   2 rules loaded
+2026-08-04 22:31:20.731 [main] INFO  com.bunde.DpiFirewall - [3/6] Starting statistics engine...
+2026-08-04 22:31:20.732 [main] INFO  com.bunde.DpiFirewall -   Stats Engine:  Running
+2026-08-04 22:31:20.732 [main] INFO  com.bunde.DpiFirewall - [4/6] Starting async packet logger...
+2026-08-04 22:31:20.738 [main] INFO  com.bunde.logging.PacketLogger - Packet logger started (batch=100, flush=500ms)
+2026-08-04 22:31:20.739 [main] INFO  com.bunde.DpiFirewall -   Packet Logger: Running (async batch mode)
+2026-08-04 22:31:20.739 [main] INFO  com.bunde.DpiFirewall - [5/6] Starting API server...
+2026-08-04 22:31:28.054 [main] INFO  com.bunde.api.ApiServer - API routes registered
+2026-08-04 22:31:28.070 [main] INFO  com.bunde.api.ApiServer - API server started on port 9876
+2026-08-04 22:31:28.081 [main] INFO  com.bunde.api.ApiServer - Dashboard:  http://localhost:9876
+2026-08-04 22:31:28.081 [main] INFO  com.bunde.api.ApiServer - API:        http://localhost:9876/api/status
+2026-08-04 22:31:28.081 [main] INFO  com.bunde.api.ApiServer - WebSocket:  ws://localhost:9876/ws
+2026-08-04 22:31:28.081 [main] INFO  com.bunde.DpiFirewall -   Dashboard:     http://localhost:9876
+2026-08-04 22:31:28.081 [main] INFO  com.bunde.DpiFirewall - [6/6] Starting packet pipeline (WFP bridge)...
+2026-08-04 22:31:28.082 [main] INFO  com.bunde.pipeline.PacketPipeline - Starting packet pipeline...
+2026-08-04 22:31:28.085 [main] INFO  com.bunde.capture.WinDivertCapture - Loading WinDivert library...
+2026-08-04 22:31:28.855 [main] INFO  com.bunde.capture.WinDivertCapture - Opening WinDivert handle with filter: 'true'
+2026-08-04 22:31:28.889 [main] ERROR com.bunde.capture.WinDivertCapture - === WINDIVERT FAILED TO OPEN ===
+2026-08-04 22:31:28.889 [main] ERROR com.bunde.capture.WinDivertCapture - Possible causes:
+2026-08-04 22:31:28.889 [main] ERROR com.bunde.capture.WinDivertCapture -   1. Not running as Administrator (most common)
+2026-08-04 22:31:28.894 [main] ERROR com.bunde.capture.WinDivertCapture -   2. WinDivert.dll not found in the application directory
+2026-08-04 22:31:28.894 [main] ERROR com.bunde.capture.WinDivertCapture -   3. WinDivert64.sys not found in the application directory
+2026-08-04 22:31:28.894 [main] ERROR com.bunde.capture.WinDivertCapture -   4. Another program is using WinDivert with conflicting priority
+2026-08-04 22:31:28.894 [main] ERROR com.bunde.capture.WinDivertCapture -   5. Windows Secure Boot / driver signing is blocking the kernel driver
+2026-08-04 22:31:28.894 [main] ERROR com.bunde.pipeline.PacketPipeline - Failed to initialize WFP bridge (WinDivert)
+2026-08-04 22:31:28.894 [main] ERROR com.bunde.pipeline.PacketPipeline - Make sure you're running as Administrator!
+2026-08-04 22:31:28.894 [main] ERROR com.bunde.pipeline.PacketPipeline - Also ensure WinDivert.dll and WinDivert64.sys are in the working directory
+2026-08-04 22:31:28.894 [main] WARN  com.bunde.DpiFirewall -   WFP Bridge:    FAILED (run as Administrator!)
+2026-08-04 22:31:28.894 [main] WARN  com.bunde.DpiFirewall -   The dashboard and API are still available,
+2026-08-04 22:31:28.894 [main] WARN  com.bunde.DpiFirewall -   but packet capture is disabled.
+2026-08-04 22:31:28.897 [main] INFO  com.bunde.DpiFirewall - ==========================================
+2026-08-04 22:31:28.897 [main] INFO  com.bunde.DpiFirewall -   DPI Firewall v1.0.0
+2026-08-04 22:31:28.897 [main] INFO  com.bunde.DpiFirewall - ==========================================
+2026-08-04 22:31:28.897 [main] INFO  com.bunde.DpiFirewall -   Dashboard:     http://localhost:9876
+2026-08-04 22:31:28.897 [main] INFO  com.bunde.DpiFirewall -   WFP Bridge:    OFFLINE
+2026-08-04 22:31:28.897 [main] INFO  com.bunde.DpiFirewall -   Packet Engine: Disabled
+2026-08-04 22:31:28.897 [main] INFO  com.bunde.DpiFirewall -   Rule Engine:   2 rules loaded
+2026-08-04 22:31:28.897 [main] INFO  com.bunde.DpiFirewall -   SQLite:        Connected
+2026-08-04 22:31:28.897 [main] INFO  com.bunde.DpiFirewall -   Firewall:      API-ONLY MODE
+2026-08-04 22:31:28.897 [main] INFO  com.bunde.DpiFirewall - ==========================================
+2026-08-04 22:31:28.897 [main] INFO  com.bunde.DpiFirewall -   Press Ctrl+C to stop.
+2026-08-04 22:31:28.898 [main] INFO  com.bunde.DpiFirewall - Opening dashboard: http://localhost:9876

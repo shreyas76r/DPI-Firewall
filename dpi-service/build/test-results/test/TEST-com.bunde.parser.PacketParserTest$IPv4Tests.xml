@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="IPv4 Parsing" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-07-24T10:26:49.634Z" hostname="BLACK-WINE" time="0.018">
+<testsuite name="IPv4 Parsing" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-09-20T16:47:01.336Z" hostname="BLACK-WINE" time="0.04">
   <properties/>
-  <testcase name="Should parse a basic IPv4 + TCP SYN packet" classname="com.bunde.parser.PacketParserTest$IPv4Tests" time="0.005"/>
-  <testcase name="Should return null for null input" classname="com.bunde.parser.PacketParserTest$IPv4Tests" time="0.001"/>
+  <testcase name="Should parse a basic IPv4 + TCP SYN packet" classname="com.bunde.parser.PacketParserTest$IPv4Tests" time="0.009"/>
+  <testcase name="Should return null for null input" classname="com.bunde.parser.PacketParserTest$IPv4Tests" time="0.003"/>
   <testcase name="Should return null for too-short data" classname="com.bunde.parser.PacketParserTest$IPv4Tests" time="0.002"/>
-  <testcase name="Should parse a TCP packet with payload" classname="com.bunde.parser.PacketParserTest$IPv4Tests" time="0.002"/>
-  <testcase name="Should parse a UDP packet" classname="com.bunde.parser.PacketParserTest$IPv4Tests" time="0.001"/>
+  <testcase name="Should parse a TCP packet with payload" classname="com.bunde.parser.PacketParserTest$IPv4Tests" time="0.003"/>
+  <testcase name="Should parse a UDP packet" classname="com.bunde.parser.PacketParserTest$IPv4Tests" time="0.004"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

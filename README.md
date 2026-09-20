@@ -1,1053 +1,595 @@
-# DPI Engine - Deep Packet Inspection System
+# DPI Firewall
 
+A real-time **Deep Packet Inspection firewall for Windows**. It sits inline on the network
+path, inspects every packet as it passes through the kernel, works out which website or
+application the traffic belongs to, and allows or blocks it according to your rules.
 
-This document explains **everything** about this project - from basic networking concepts to the complete code architecture. After reading this, you should understand exactly how packets flow through the system without needing to read the code.
+Unlike tools that analyse a saved `.pcap` capture after the fact, this intercepts **live
+traffic**. Packets are held in the kernel until the engine returns a verdict, so a blocked
+site genuinely fails to load.
+
+```
+Browser --> Windows TCP/IP stack --> WFP --> WinDivert driver
+                                               |
+                                               v
+                                      +------------------+
+                                      |   DPI Engine     |  parse -> inspect ->
+                                      |     (Java)       |  classify -> evaluate
+                                      +------------------+
+                                               |
+                                    +----------+----------+
+                                    v                     v
+                              re-inject (ALLOW)      drop + TCP RST (BLOCK)
+```
 
 ---
 
 ## Table of Contents
 
-1. [What is DPI?](#1-what-is-dpi)
-2. [Networking Background](#2-networking-background)
-3. [Project Overview](#3-project-overview)
-4. [File Structure](#4-file-structure)
-5. [The Journey of a Packet (Simple Version)](#5-the-journey-of-a-packet-simple-version)
-6. [The Journey of a Packet (Multi-threaded Version)](#6-the-journey-of-a-packet-multi-threaded-version)
-7. [Deep Dive: Each Component](#7-deep-dive-each-component)
-8. [How SNI Extraction Works](#8-how-sni-extraction-works)
-9. [How Blocking Works](#9-how-blocking-works)
-10. [Building and Running](#10-building-and-running)
-11. [Understanding the Output](#11-understanding-the-output)
+1. [Features](#features)
+2. [How It Works](#how-it-works)
+3. [Background: DPI, Five-Tuples and SNI](#background-dpi-five-tuples-and-sni)
+4. [Identifying Traffic](#identifying-traffic)
+5. [The Rule Engine](#the-rule-engine)
+6. [Quick Start](#quick-start)
+7. [Project Structure](#project-structure)
+8. [REST API](#rest-api)
+9. [Tech Stack](#tech-stack)
+10. [Troubleshooting](#troubleshooting)
+11. [Known Limitations](#known-limitations)
 
 ---
 
-## 1. What is DPI?
+## Features
 
-**Deep Packet Inspection (DPI)** is a technology used to examine the contents of network packets as they pass through a checkpoint. Unlike simple firewalls that only look at packet headers (source/destination IP), DPI looks *inside* the packet payload.
+**Live packet interception** — every IP packet on the machine passes through the engine via
+the WinDivert kernel driver. Verdicts are returned synchronously, so nothing leaks through
+while a decision is pending.
 
-### Real-World Uses:
-- **ISPs**: Throttle or block certain applications (e.g., BitTorrent)
-- **Enterprises**: Block social media on office networks
-- **Parental Controls**: Block inappropriate websites
-- **Security**: Detect malware or intrusion attempts
+**Deep packet inspection** — identifies the destination hostname from:
+- **TLS SNI** — the hostname sent in plaintext during the HTTPS handshake
+- **DNS** — both queries and responses
+- **HTTP Host header** — for plaintext HTTP
 
-### What Our DPI Engine Does:
-```
-User Traffic (PCAP) → [DPI Engine] → Filtered Traffic (PCAP)
-                           ↓
-                    - Identifies apps (YouTube, Facebook, etc.)
-                    - Blocks based on rules
-                    - Generates reports
-```
+**TLS Client Hello reassembly** — modern Chrome and Edge send a post-quantum key share that
+pushes the Client Hello past a single TCP segment, frequently landing the hostname in the
+*second* segment. The engine reassembles the client byte stream so these are still
+identified. Without this, most large sites are never detected at all.
+
+**Domain-to-IP learning** — DNS answers and observed TLS handshakes are recorded, so traffic
+can still be matched when the hostname is absent from the wire (Encrypted Client Hello,
+resumed TLS sessions, pooled HTTP/2 connections).
+
+**Instant connection teardown** — a blocked TCP connection is reset rather than silently
+dropped, so the browser fails immediately instead of hanging for 20–30 seconds.
+
+**Application classification** — maps hostnames to 25+ known applications (YouTube, Netflix,
+Instagram, Discord, GitHub, …), including their CDN domains, so blocking `youtube.com` also
+covers `googlevideo.com` and `ytimg.com`.
+
+**Web dashboard** — React SPA served by the backend: live traffic feed over WebSocket, rule
+management, statistics and packet logs.
+
+**Persistence** — rules, logs, alerts and settings stored in SQLite and reloaded at startup.
 
 ---
 
-## 2. Networking Background
+## How It Works
 
-### The Network Stack (Layers)
+### The journey of a packet
 
-When you visit a website, data travels through multiple "layers":
+Every packet runs through [`PacketWorker.processPacket()`](dpi-service/src/main/java/com/bunde/pipeline/PacketWorker.java):
+
+**1. Capture.** Two capture threads block on `WinDivertRecv()`. Each returns one packet plus
+metadata (direction, interface). The packet is now *held* — removed from the network stack
+until re-injected or dropped.
+
+**2. Parse.** [`PacketParser`](dpi-service/src/main/java/com/bunde/parser/PacketParser.java)
+walks the IPv4/IPv6 header, then the TCP/UDP/ICMP header, and records where the payload
+begins. Loopback traffic (`127.x.x.x`, `::1`) is forwarded immediately so local services are
+never disturbed.
+
+**3. QUIC suppression.** UDP/443 is dropped. QUIC carries its Client Hello inside an
+encrypted packet, so browsers are forced to fall back to TCP where the SNI is readable.
+
+**4. Connection tracking.** The packet's five-tuple is looked up in a
+[`ConnectionTracker`](dpi-service/src/main/java/com/bunde/engine/ConnectionTracker.java).
+Both directions of a flow map to the same `Connection`. Once a connection is marked
+`BLOCKED`, later packets are dropped on a fast path without re-inspection.
+
+**5. Deep inspection.** If the hostname for this connection is not known yet, the engine
+attempts SNI, DNS and HTTP Host extraction, then falls back to the learned IP-to-domain map.
+
+**6. Rule evaluation.** [`RuleEngine.evaluate()`](dpi-service/src/main/java/com/bunde/engine/RuleEngine.java)
+matches the packet against all enabled rules and returns a verdict. This runs for **every**
+packet, with or without a hostname — address, port and protocol rules match on header fields
+alone.
+
+**7. Verdict.** `FORWARD` re-injects the packet with `WinDivertSend()`. `DROP` simply never
+re-injects it. The first blocked packet of a TCP flow also triggers a RST to both endpoints.
+
+**8. Record.** Statistics are updated, the event is logged asynchronously in batches, and the
+packet is broadcast to connected dashboards over WebSocket.
+
+### Concurrency
+
+Two capture threads share a single WinDivert handle, and each processes its packet
+synchronously in the capture loop. WinDivert holds intercepted packets in limbo until a
+verdict is returned, so queuing them to a separate worker pool would only add latency to a
+packet that is already paused inside the network stack.
+
+The `RuleEngine` uses a `ReadWriteLock`: many packets are evaluated concurrently under a read
+lock, while rule edits take an exclusive write lock and atomically swap in rebuilt lookup
+tables.
+
+---
+
+## Background: DPI, Five-Tuples and SNI
+
+### What is Deep Packet Inspection?
+
+An ordinary firewall looks only at packet *headers* — source and destination addresses and
+ports. DPI looks *inside* the payload, which is what allows a decision based on the actual
+website being visited rather than just an IP address. It is the mechanism behind ISP-level
+site blocking, corporate content filtering and parental controls.
+
+### A packet's structure
+
+Headers wrap around headers, like nesting dolls:
 
 ```
-┌─────────────────────────────────────────────────────────┐
-│ Layer 7: Application    │ HTTP, TLS, DNS               │
-├─────────────────────────────────────────────────────────┤
-│ Layer 4: Transport      │ TCP (reliable), UDP (fast)   │
-├─────────────────────────────────────────────────────────┤
-│ Layer 3: Network        │ IP addresses (routing)       │
-├─────────────────────────────────────────────────────────┤
-│ Layer 2: Data Link      │ MAC addresses (local network)│
-└─────────────────────────────────────────────────────────┘
++------------------------------------------------------------+
+| IP Header (20 bytes for IPv4, 40 for IPv6)                 |
+| +--------------------------------------------------------+ |
+| | TCP Header (20-60 bytes)                               | |
+| | +----------------------------------------------------+ | |
+| | | Payload - e.g. TLS Client Hello containing the SNI | | |
+| | +----------------------------------------------------+ | |
+| +--------------------------------------------------------+ |
++------------------------------------------------------------+
 ```
 
-### A Packet's Structure
+WinDivert delivers packets starting at the IP header — there is no Ethernet frame.
 
-Every network packet is like a **Russian nesting doll** - headers wrapped inside headers:
+### The five-tuple
 
-```
-┌──────────────────────────────────────────────────────────────────┐
-│ Ethernet Header (14 bytes)                                       │
-│ ┌──────────────────────────────────────────────────────────────┐ │
-│ │ IP Header (20 bytes)                                         │ │
-│ │ ┌──────────────────────────────────────────────────────────┐ │ │
-│ │ │ TCP Header (20 bytes)                                    │ │ │
-│ │ │ ┌──────────────────────────────────────────────────────┐ │ │ │
-│ │ │ │ Payload (Application Data)                           │ │ │ │
-│ │ │ │ e.g., TLS Client Hello with SNI                      │ │ │ │
-│ │ │ └──────────────────────────────────────────────────────┘ │ │ │
-│ │ └──────────────────────────────────────────────────────────┘ │ │
-│ └──────────────────────────────────────────────────────────────┘ │
-└──────────────────────────────────────────────────────────────────┘
-```
+A connection is uniquely identified by five values:
 
-### The Five-Tuple
-
-A **connection** (or "flow") is uniquely identified by 5 values:
-
-| Field | Example | Purpose |
+| Field | Example | Meaning |
 |-------|---------|---------|
-| Source IP | 192.168.1.100 | Who is sending |
-| Destination IP | 172.217.14.206 | Where it's going |
-| Source Port | 54321 | Sender's application identifier |
-| Destination Port | 443 | Service being accessed (443 = HTTPS) |
-| Protocol | TCP (6) | TCP or UDP |
+| Source IP | `192.168.1.100` | Who is sending |
+| Destination IP | `142.250.80.14` | Where it is going |
+| Source port | `54321` | The sending application |
+| Destination port | `443` | The service (443 = HTTPS) |
+| Protocol | TCP (6) | TCP, UDP or ICMP |
 
-**Why is this important?** 
-- All packets with the same 5-tuple belong to the same connection
-- If we block one packet of a connection, we should block all of them
-- This is how we "track" conversations between computers
+All packets sharing a five-tuple belong to the same conversation. This matters because the
+hostname appears in only *one* packet of a connection — the decision must then be remembered
+and applied to every subsequent packet.
 
 ### What is SNI?
 
-**Server Name Indication (SNI)** is part of the TLS/HTTPS handshake. When you visit `https://www.youtube.com`:
-
-1. Your browser sends a "Client Hello" message
-2. This message includes the domain name in **plaintext** (not encrypted yet!)
-3. The server uses this to know which certificate to send
+**Server Name Indication** is the reason HTTPS traffic can be identified at all. When a
+browser opens `https://www.youtube.com`, the very first message of the TLS handshake — the
+Client Hello — contains the hostname **in plaintext**, before encryption is negotiated. The
+server needs it to know which certificate to present.
 
 ```
-TLS Client Hello:
-├── Version: TLS 1.2
-├── Random: [32 bytes]
-├── Cipher Suites: [list]
-└── Extensions:
-    └── SNI Extension:
-        └── Server Name: "www.youtube.com"  ← We extract THIS!
+TLS Client Hello
+|-- Client Version
+|-- Random (32 bytes)
+|-- Session ID
+|-- Cipher Suites
++-- Extensions
+    +-- server_name (type 0x0000)
+        +-- "www.youtube.com"   <-- extracted here
 ```
 
-**This is the key to DPI**: Even though HTTPS is encrypted, the domain name is visible in the first packet!
+So although the *content* of HTTPS is encrypted, the *destination* is not.
 
 ---
 
-## 3. Project Overview
+## Identifying Traffic
 
-### What This Project Does
+Hostnames are extracted in priority order, with a fallback chain for cases where the name
+never appears on the wire.
+
+### 1. TLS SNI, with reassembly
+
+[`SniExtractor`](dpi-service/src/main/java/com/bunde/dpi/SniExtractor.java) parses the Client
+Hello: it skips the record and handshake headers, the version, random, session ID, cipher
+suites and compression methods, then walks the extension list looking for `server_name`.
+
+The complication is size. A classic Client Hello fits in one TCP segment. Chrome and Edge now
+offer a post-quantum key share (X25519MLKEM768) by default, producing a Client Hello of
+~1700–2000 bytes — two segments. Browsers also randomise extension order, so the hostname
+often lands in the second segment, which carries no TLS record header of its own and is
+unparseable in isolation:
 
 ```
-┌─────────────┐     ┌─────────────┐     ┌─────────────┐
-│ Wireshark   │     │ DPI Engine  │     │ Output      │
-│ Capture     │ ──► │             │ ──► │ PCAP        │
-│ (input.pcap)│     │ - Parse     │     │ (filtered)  │
-└─────────────┘     │ - Classify  │     └─────────────┘
-                    │ - Block     │
-                    │ - Report    │
-                    └─────────────┘
+segment 1 (bytes    0..1460)  ->  no SNI  (extension list truncated)
+segment 2 (bytes 1460..1714)  ->  no SNI  (no record header)
 ```
 
-### Two Versions
+`Connection` therefore buffers the client's opening bytes (8 KB cap, validated against TCP
+sequence numbers so retransmissions do not corrupt the stream) and re-parses the accumulated
+data as each segment arrives.
 
-| Version | File | Use Case |
-|---------|------|----------|
-| Simple (Single-threaded) | `src/main_working.cpp` | Learning, small captures |
-| Multi-threaded | `src/dpi_mt.cpp` | Production, large captures |
+### 2. DNS
+
+[`DnsExtractor`](dpi-service/src/main/java/com/bunde/dpi/DnsExtractor.java) reads both
+directions on port 53:
+
+- **Queries** give the hostname being resolved, allowing a block before any connection opens.
+- **Responses** give the A/AAAA records, recording which addresses serve that hostname.
+
+Only the *answer* addresses are recorded — never the resolver's own address, which would
+otherwise associate every later lookup with whichever hostname was asked for first.
+
+### 3. HTTP Host header
+
+For plaintext HTTP on port 80,
+[`HttpHostExtractor`](dpi-service/src/main/java/com/bunde/dpi/HttpHostExtractor.java) reads
+the `Host:` header directly.
+
+### 4. IP-to-domain fallback
+
+When none of the above yields a hostname,
+[`DomainIpMapper`](dpi-service/src/main/java/com/bunde/dpi/DomainIpMapper.java) is consulted.
+This catches the cases where the name is genuinely absent from the packet:
+
+- **Encrypted Client Hello**, where the SNI itself is encrypted
+- **Resumed TLS sessions**
+- **Pooled HTTP/2 connections**, where one open connection serves many hostnames
+
+### 5. Application classification
+
+[`AppClassifier`](dpi-service/src/main/java/com/bunde/dpi/AppClassifier.java) maps hostnames
+onto known applications, including their CDN domains — `googlevideo.com` and `ytimg.com` both
+classify as `YOUTUBE`, `fbcdn.net` as `FACEBOOK`. A rule blocking `youtube.com` therefore also
+covers the video and image CDNs that would otherwise let the page partially load.
 
 ---
 
-## 4. File Structure
+## The Rule Engine
+
+### Rule types
+
+| Type | Matches | Example value |
+|------|---------|---------------|
+| `BLOCK_DOMAIN` / `ALLOW_DOMAIN` | Hostname, subdomains, `*` wildcards | `youtube.com`, `*.facebook.com` |
+| `BLOCK_IP` / `ALLOW_IP` | A single address | `142.250.80.14` |
+| `BLOCK_CIDR` / `ALLOW_CIDR` | An address range | `10.0.0.0/8` |
+| `BLOCK_PORT` / `ALLOW_PORT` | Destination port | `8080` |
+| `BLOCK_PROTOCOL` / `ALLOW_PROTOCOL` | Transport protocol | `TCP`, `UDP`, `ICMP` |
+| `BLOCK_APP` / `ALLOW_APP` | Classified application | `YOUTUBE`, `NETFLIX` |
+
+### Priority and exceptions
+
+Rules carry a priority — **lower number wins**. ALLOW rules are evaluated ahead of BLOCK
+rules, which makes "block a category, except one host" straightforward:
 
 ```
-packet_analyzer/
-├── include/                    # Header files (declarations)
-│   ├── pcap_reader.h          # PCAP file reading
-│   ├── packet_parser.h        # Network protocol parsing
-│   ├── sni_extractor.h        # TLS/HTTP inspection
-│   ├── types.h                # Data structures (FiveTuple, AppType, etc.)
-│   ├── rule_manager.h         # Blocking rules (multi-threaded version)
-│   ├── connection_tracker.h   # Flow tracking (multi-threaded version)
-│   ├── load_balancer.h        # LB thread (multi-threaded version)
-│   ├── fast_path.h            # FP thread (multi-threaded version)
-│   ├── thread_safe_queue.h    # Thread-safe queue
-│   └── dpi_engine.h           # Main orchestrator
-│
-├── src/                        # Implementation files
-│   ├── pcap_reader.cpp        # PCAP file handling
-│   ├── packet_parser.cpp      # Protocol parsing
-│   ├── sni_extractor.cpp      # SNI/Host extraction
-│   ├── types.cpp              # Helper functions
-│   ├── main_working.cpp       # ★ SIMPLE VERSION ★
-│   ├── dpi_mt.cpp             # ★ MULTI-THREADED VERSION ★
-│   └── [other files]          # Supporting code
-│
-├── generate_test_pcap.py      # Creates test data
-├── test_dpi.pcap              # Sample capture with various traffic
-└── README.md                  # This file!
+Priority  1 : ALLOW_DOMAIN  accounts.google.com    <- exception
+Priority 10 : BLOCK_DOMAIN  *.google.com           <- broad block
+(no match)  : default ALLOW                        <- everything else
 ```
+
+The firewall is **default-allow**: traffic matching no rule passes. Only explicitly blocked
+traffic is stopped.
+
+### Matching performance
+
+Rule evaluation runs on every packet, so it is split into two layers:
+
+- **Fast path** — O(1) hash lookups against sets of exact addresses, hostnames, ports and
+  applications. Covers the large majority of real rules.
+- **Slow path** — linear scan for CIDR ranges and wildcard hostname patterns, evaluated in
+  priority order, only reached when the fast path finds nothing.
+
+Domain matching also walks the parent chain, so a rule on `youtube.com` matches
+`m.youtube.com` and `www.youtube.com` without needing wildcards.
 
 ---
 
-## 5. The Journey of a Packet (Simple Version)
-
-Let's trace a single packet through `main_working.cpp`:
-
-### Step 1: Read PCAP File
-
-```cpp
-PcapReader reader;
-reader.open("capture.pcap");
-```
-
-**What happens:**
-1. Open the file in binary mode
-2. Read the 24-byte global header (magic number, version, etc.)
-3. Verify it's a valid PCAP file
-
-**PCAP File Format:**
-```
-┌────────────────────────────┐
-│ Global Header (24 bytes)   │  ← Read once at start
-├────────────────────────────┤
-│ Packet Header (16 bytes)   │  ← Timestamp, length
-│ Packet Data (variable)     │  ← Actual network bytes
-├────────────────────────────┤
-│ Packet Header (16 bytes)   │
-│ Packet Data (variable)     │
-├────────────────────────────┤
-│ ... more packets ...       │
-└────────────────────────────┘
-```
-
-### Step 2: Read Each Packet
-
-```cpp
-while (reader.readNextPacket(raw)) {
-    // raw.data contains the packet bytes
-    // raw.header contains timestamp and length
-}
-```
-
-**What happens:**
-1. Read 16-byte packet header
-2. Read N bytes of packet data (N = header.incl_len)
-3. Return false when no more packets
-
-### Step 3: Parse Protocol Headers
-
-```cpp
-PacketParser::parse(raw, parsed);
-```
-
-**What happens (in packet_parser.cpp):**
-
-```
-raw.data bytes:
-[0-13]   Ethernet Header
-[14-33]  IP Header  
-[34-53]  TCP Header
-[54+]    Payload
-
-After parsing:
-parsed.src_mac  = "00:11:22:33:44:55"
-parsed.dest_mac = "aa:bb:cc:dd:ee:ff"
-parsed.src_ip   = "192.168.1.100"
-parsed.dest_ip  = "172.217.14.206"
-parsed.src_port = 54321
-parsed.dest_port = 443
-parsed.protocol = 6 (TCP)
-parsed.has_tcp  = true
-```
-
-**Parsing the Ethernet Header (14 bytes):**
-```
-Bytes 0-5:   Destination MAC
-Bytes 6-11:  Source MAC
-Bytes 12-13: EtherType (0x0800 = IPv4)
-```
-
-**Parsing the IP Header (20+ bytes):**
-```
-Byte 0:      Version (4 bits) + Header Length (4 bits)
-Byte 8:      TTL (Time To Live)
-Byte 9:      Protocol (6=TCP, 17=UDP)
-Bytes 12-15: Source IP
-Bytes 16-19: Destination IP
-```
-
-**Parsing the TCP Header (20+ bytes):**
-```
-Bytes 0-1:   Source Port
-Bytes 2-3:   Destination Port
-Bytes 4-7:   Sequence Number
-Bytes 8-11:  Acknowledgment Number
-Byte 12:     Data Offset (header length)
-Byte 13:     Flags (SYN, ACK, FIN, etc.)
-```
-
-### Step 4: Create Five-Tuple and Look Up Flow
-
-```cpp
-FiveTuple tuple;
-tuple.src_ip = parseIP(parsed.src_ip);
-tuple.dst_ip = parseIP(parsed.dest_ip);
-tuple.src_port = parsed.src_port;
-tuple.dst_port = parsed.dest_port;
-tuple.protocol = parsed.protocol;
-
-Flow& flow = flows[tuple];  // Get or create
-```
-
-**What happens:**
-- The flow table is a hash map: `FiveTuple → Flow`
-- If this 5-tuple exists, we get the existing flow
-- If not, a new flow is created
-- All packets with the same 5-tuple share the same flow
-
-### Step 5: Extract SNI (Deep Packet Inspection)
-
-```cpp
-// For HTTPS traffic (port 443)
-if (pkt.tuple.dst_port == 443 && pkt.payload_length > 5) {
-    auto sni = SNIExtractor::extract(payload, payload_length);
-    if (sni) {
-        flow.sni = *sni;                    // "www.youtube.com"
-        flow.app_type = sniToAppType(*sni); // AppType::YOUTUBE
-    }
-}
-```
-
-**What happens (in sni_extractor.cpp):**
-
-1. **Check if it's a TLS Client Hello:**
-   ```
-   Byte 0: Content Type = 0x16 (Handshake) ✓
-   Byte 5: Handshake Type = 0x01 (Client Hello) ✓
-   ```
-
-2. **Navigate to Extensions:**
-   ```
-   Skip: Version, Random, Session ID, Cipher Suites, Compression
-   ```
-
-3. **Find SNI Extension (type 0x0000):**
-   ```
-   Extension Type: 0x0000 (SNI)
-   Extension Length: N
-   SNI List Length: M
-   SNI Type: 0x00 (hostname)
-   SNI Length: L
-   SNI Value: "www.youtube.com"  ← FOUND!
-   ```
-
-4. **Map SNI to App Type:**
-   ```cpp
-   // In types.cpp
-   if (sni.find("youtube") != std::string::npos) {
-       return AppType::YOUTUBE;
-   }
-   ```
-
-### Step 6: Check Blocking Rules
-
-```cpp
-if (rules.isBlocked(tuple.src_ip, flow.app_type, flow.sni)) {
-    flow.blocked = true;
-}
-```
-
-**What happens:**
-```cpp
-// Check IP blacklist
-if (blocked_ips.count(src_ip)) return true;
-
-// Check app blacklist
-if (blocked_apps.count(app)) return true;
-
-// Check domain blacklist (substring match)
-for (const auto& dom : blocked_domains) {
-    if (sni.find(dom) != std::string::npos) return true;
-}
-
-return false;
-```
-
-### Step 7: Forward or Drop
-
-```cpp
-if (flow.blocked) {
-    dropped++;
-    // Don't write to output
-} else {
-    forwarded++;
-    // Write packet to output file
-    output.write(packet_header);
-    output.write(packet_data);
-}
-```
-
-### Step 8: Generate Report
-
-After processing all packets:
-```cpp
-// Count apps
-for (const auto& [tuple, flow] : flows) {
-    app_stats[flow.app_type]++;
-}
-
-// Print report
-"YouTube: 150 packets (15%)"
-"Facebook: 80 packets (8%)"
-...
-```
-
----
-
-## 6. The Journey of a Packet (Multi-threaded Version)
-
-The multi-threaded version (`dpi_mt.cpp`) adds **parallelism** for high performance:
-
-### Architecture Overview
-
-```
-                    ┌─────────────────┐
-                    │  Reader Thread  │
-                    │  (reads PCAP)   │
-                    └────────┬────────┘
-                             │
-              ┌──────────────┴──────────────┐
-              │      hash(5-tuple) % 2      │
-              ▼                             ▼
-    ┌─────────────────┐           ┌─────────────────┐
-    │  LB0 Thread     │           │  LB1 Thread     │
-    │  (Load Balancer)│           │  (Load Balancer)│
-    └────────┬────────┘           └────────┬────────┘
-             │                             │
-      ┌──────┴──────┐               ┌──────┴──────┐
-      │hash % 2     │               │hash % 2     │
-      ▼             ▼               ▼             ▼
-┌──────────┐ ┌──────────┐   ┌──────────┐ ┌──────────┐
-│FP0 Thread│ │FP1 Thread│   │FP2 Thread│ │FP3 Thread│
-│(Fast Path)│ │(Fast Path)│   │(Fast Path)│ │(Fast Path)│
-└─────┬────┘ └─────┬────┘   └─────┬────┘ └─────┬────┘
-      │            │              │            │
-      └────────────┴──────────────┴────────────┘
-                          │
-                          ▼
-              ┌───────────────────────┐
-              │   Output Queue        │
-              └───────────┬───────────┘
-                          │
-                          ▼
-              ┌───────────────────────┐
-              │  Output Writer Thread │
-              │  (writes to PCAP)     │
-              └───────────────────────┘
-```
-
-### Why This Design?
-
-1. **Load Balancers (LBs):** Distribute work across FPs
-2. **Fast Paths (FPs):** Do the actual DPI processing
-3. **Consistent Hashing:** Same 5-tuple always goes to same FP
-
-**Why consistent hashing matters:**
-```
-Connection: 192.168.1.100:54321 → 142.250.185.206:443
-
-Packet 1 (SYN):         hash → FP2
-Packet 2 (SYN-ACK):     hash → FP2  (same FP!)
-Packet 3 (Client Hello): hash → FP2  (same FP!)
-Packet 4 (Data):        hash → FP2  (same FP!)
-
-All packets of this connection go to FP2.
-FP2 can track the flow state correctly.
-```
-
-### Detailed Flow
-
-#### Step 1: Reader Thread
-
-```cpp
-// Main thread reads PCAP
-while (reader.readNextPacket(raw)) {
-    Packet pkt = createPacket(raw);
-    
-    // Hash to select Load Balancer
-    size_t lb_idx = hash(pkt.tuple) % num_lbs;
-    
-    // Push to LB's queue
-    lbs_[lb_idx]->queue().push(pkt);
-}
-```
-
-#### Step 2: Load Balancer Thread
-
-```cpp
-void LoadBalancer::run() {
-    while (running_) {
-        // Pop from my input queue
-        auto pkt = input_queue_.pop();
-        
-        // Hash to select Fast Path
-        size_t fp_idx = hash(pkt.tuple) % num_fps_;
-        
-        // Push to FP's queue
-        fps_[fp_idx]->queue().push(pkt);
-    }
-}
-```
-
-#### Step 3: Fast Path Thread
-
-```cpp
-void FastPath::run() {
-    while (running_) {
-        // Pop from my input queue
-        auto pkt = input_queue_.pop();
-        
-        // Look up flow (each FP has its own flow table)
-        Flow& flow = flows_[pkt.tuple];
-        
-        // Classify (SNI extraction)
-        classifyFlow(pkt, flow);
-        
-        // Check rules
-        if (rules_->isBlocked(pkt.tuple.src_ip, flow.app_type, flow.sni)) {
-            stats_->dropped++;
-        } else {
-            // Forward: push to output queue
-            output_queue_->push(pkt);
-        }
-    }
-}
-```
-
-#### Step 4: Output Writer Thread
-
-```cpp
-void outputThread() {
-    while (running_ || output_queue_.size() > 0) {
-        auto pkt = output_queue_.pop();
-        
-        // Write to output file
-        output_file.write(packet_header);
-        output_file.write(pkt.data);
-    }
-}
-```
-
-### Thread-Safe Queue
-
-The magic that makes multi-threading work:
-
-```cpp
-template<typename T>
-class TSQueue {
-    std::queue<T> queue_;
-    std::mutex mutex_;
-    std::condition_variable not_empty_;
-    std::condition_variable not_full_;
-    
-    void push(T item) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        queue_.push(item);
-        not_empty_.notify_one();  // Wake up waiting consumer
-    }
-    
-    T pop() {
-        std::unique_lock<std::mutex> lock(mutex_);
-        not_empty_.wait(lock, [&]{ return !queue_.empty(); });
-        T item = queue_.front();
-        queue_.pop();
-        return item;
-    }
-};
-```
-
-**How it works:**
-- `push()`: Producer adds item, signals waiting consumers
-- `pop()`: Consumer waits until item available, then takes it
-- `mutex`: Only one thread can access at a time
-- `condition_variable`: Efficient waiting (no busy-loop)
-
----
-
-## 7. Deep Dive: Each Component
-
-### pcap_reader.h / pcap_reader.cpp
-
-**Purpose:** Read network captures saved by Wireshark
-
-**Key structures:**
-```cpp
-struct PcapGlobalHeader {
-    uint32_t magic_number;   // 0xa1b2c3d4 identifies PCAP
-    uint16_t version_major;  // Usually 2
-    uint16_t version_minor;  // Usually 4
-    uint32_t snaplen;        // Max packet size captured
-    uint32_t network;        // 1 = Ethernet
-};
-
-struct PcapPacketHeader {
-    uint32_t ts_sec;         // Timestamp (seconds)
-    uint32_t ts_usec;        // Timestamp (microseconds)
-    uint32_t incl_len;       // Bytes saved in file
-    uint32_t orig_len;       // Original packet size
-};
-```
-
-**Key functions:**
-- `open(filename)`: Open PCAP, validate header
-- `readNextPacket(raw)`: Read next packet into buffer
-- `close()`: Clean up
-
-### packet_parser.h / packet_parser.cpp
-
-**Purpose:** Extract protocol fields from raw bytes
-
-**Key function:**
-```cpp
-bool PacketParser::parse(const RawPacket& raw, ParsedPacket& parsed) {
-    parseEthernet(...);  // Extract MACs, EtherType
-    parseIPv4(...);      // Extract IPs, protocol, TTL
-    parseTCP(...);       // Extract ports, flags, seq numbers
-    // OR
-    parseUDP(...);       // Extract ports
-}
-```
-
-**Important concepts:**
-
-*Network Byte Order:* Network protocols use big-endian (most significant byte first). Your computer might use little-endian. We use `ntohs()` and `ntohl()` to convert:
-```cpp
-// ntohs = Network TO Host Short (16-bit)
-uint16_t port = ntohs(*(uint16_t*)(data + offset));
-
-// ntohl = Network TO Host Long (32-bit)
-uint32_t seq = ntohl(*(uint32_t*)(data + offset));
-```
-
-### sni_extractor.h / sni_extractor.cpp
-
-**Purpose:** Extract domain names from TLS and HTTP
-
-**For TLS (HTTPS):**
-```cpp
-std::optional<std::string> SNIExtractor::extract(
-    const uint8_t* payload, 
-    size_t length
-) {
-    // 1. Verify TLS record header
-    // 2. Verify Client Hello handshake
-    // 3. Skip to extensions
-    // 4. Find SNI extension (type 0x0000)
-    // 5. Extract hostname string
-}
-```
-
-**For HTTP:**
-```cpp
-std::optional<std::string> HTTPHostExtractor::extract(
-    const uint8_t* payload,
-    size_t length
-) {
-    // 1. Verify HTTP request (GET, POST, etc.)
-    // 2. Search for "Host: " header
-    // 3. Extract value until newline
-}
-```
-
-### types.h / types.cpp
-
-**Purpose:** Define data structures used throughout
-
-**FiveTuple:**
-```cpp
-struct FiveTuple {
-    uint32_t src_ip;
-    uint32_t dst_ip;
-    uint16_t src_port;
-    uint16_t dst_port;
-    uint8_t  protocol;
-    
-    bool operator==(const FiveTuple& other) const;
-};
-```
-
-**AppType:**
-```cpp
-enum class AppType {
-    UNKNOWN,
-    HTTP,
-    HTTPS,
-    DNS,
-    GOOGLE,
-    YOUTUBE,
-    FACEBOOK,
-    // ... more apps
-};
-```
-
-**sniToAppType function:**
-```cpp
-AppType sniToAppType(const std::string& sni) {
-    if (sni.find("youtube") != std::string::npos) 
-        return AppType::YOUTUBE;
-    if (sni.find("facebook") != std::string::npos) 
-        return AppType::FACEBOOK;
-    // ... more patterns
-}
-```
-
----
-
-## 8. How SNI Extraction Works
-
-### The TLS Handshake
-
-When you visit `https://www.youtube.com`:
-
-```
-┌──────────┐                              ┌──────────┐
-│  Browser │                              │  Server  │
-└────┬─────┘                              └────┬─────┘
-     │                                         │
-     │ ──── Client Hello ─────────────────────►│
-     │      (includes SNI: www.youtube.com)    │
-     │                                         │
-     │ ◄─── Server Hello ───────────────────── │
-     │      (includes certificate)             │
-     │                                         │
-     │ ──── Key Exchange ─────────────────────►│
-     │                                         │
-     │ ◄═══ Encrypted Data ══════════════════► │
-     │      (from here on, everything is       │
-     │       encrypted - we can't see it)      │
-```
-
-**We can only extract SNI from the Client Hello!**
-
-### TLS Client Hello Structure
-
-```
-Byte 0:     Content Type = 0x16 (Handshake)
-Bytes 1-2:  Version = 0x0301 (TLS 1.0)
-Bytes 3-4:  Record Length
-
--- Handshake Layer --
-Byte 5:     Handshake Type = 0x01 (Client Hello)
-Bytes 6-8:  Handshake Length
-
--- Client Hello Body --
-Bytes 9-10:  Client Version
-Bytes 11-42: Random (32 bytes)
-Byte 43:     Session ID Length (N)
-Bytes 44 to 44+N: Session ID
-... Cipher Suites ...
-... Compression Methods ...
-
--- Extensions --
-Bytes X-X+1: Extensions Length
-For each extension:
-    Bytes: Extension Type (2)
-    Bytes: Extension Length (2)
-    Bytes: Extension Data
-
--- SNI Extension (Type 0x0000) --
-Extension Type: 0x0000
-Extension Length: L
-  SNI List Length: M
-  SNI Type: 0x00 (hostname)
-  SNI Length: K
-  SNI Value: "www.youtube.com" ← THE GOAL!
-```
-
-### Our Extraction Code (Simplified)
-
-```cpp
-std::optional<std::string> SNIExtractor::extract(
-    const uint8_t* payload, size_t length
-) {
-    // Check TLS record header
-    if (payload[0] != 0x16) return std::nullopt;  // Not handshake
-    if (payload[5] != 0x01) return std::nullopt;  // Not Client Hello
-    
-    size_t offset = 43;  // Skip to session ID
-    
-    // Skip Session ID
-    uint8_t session_len = payload[offset];
-    offset += 1 + session_len;
-    
-    // Skip Cipher Suites
-    uint16_t cipher_len = readUint16BE(payload + offset);
-    offset += 2 + cipher_len;
-    
-    // Skip Compression Methods
-    uint8_t comp_len = payload[offset];
-    offset += 1 + comp_len;
-    
-    // Read Extensions Length
-    uint16_t ext_len = readUint16BE(payload + offset);
-    offset += 2;
-    
-    // Search for SNI extension
-    size_t ext_end = offset + ext_len;
-    while (offset + 4 <= ext_end) {
-        uint16_t ext_type = readUint16BE(payload + offset);
-        uint16_t ext_data_len = readUint16BE(payload + offset + 2);
-        offset += 4;
-        
-        if (ext_type == 0x0000) {  // SNI!
-            // Parse SNI structure
-            uint16_t sni_len = readUint16BE(payload + offset + 3);
-            return std::string(
-                (char*)(payload + offset + 5), 
-                sni_len
-            );
-        }
-        
-        offset += ext_data_len;
-    }
-    
-    return std::nullopt;  // SNI not found
-}
-```
-
----
-
-## 9. How Blocking Works
-
-### Rule Types
-
-| Rule Type | Example | What it Blocks |
-|-----------|---------|----------------|
-| IP | `192.168.1.50` | All traffic from this source |
-| App | `YouTube` | All YouTube connections |
-| Domain | `tiktok` | Any SNI containing "tiktok" |
-
-### The Blocking Flow
-
-```
-Packet arrives
-      │
-      ▼
-┌─────────────────────────────────┐
-│ Is source IP in blocked list?  │──Yes──► DROP
-└───────────────┬─────────────────┘
-                │No
-                ▼
-┌─────────────────────────────────┐
-│ Is app type in blocked list?   │──Yes──► DROP
-└───────────────┬─────────────────┘
-                │No
-                ▼
-┌─────────────────────────────────┐
-│ Does SNI match blocked domain? │──Yes──► DROP
-└───────────────┬─────────────────┘
-                │No
-                ▼
-            FORWARD
-```
-
-### Flow-Based Blocking
-
-**Important:** We block at the *flow* level, not packet level.
-
-```
-Connection to YouTube:
-  Packet 1 (SYN)           → No SNI yet, FORWARD
-  Packet 2 (SYN-ACK)       → No SNI yet, FORWARD  
-  Packet 3 (ACK)           → No SNI yet, FORWARD
-  Packet 4 (Client Hello)  → SNI: www.youtube.com
-                           → App: YOUTUBE (blocked!)
-                           → Mark flow as BLOCKED
-                           → DROP this packet
-  Packet 5 (Data)          → Flow is BLOCKED → DROP
-  Packet 6 (Data)          → Flow is BLOCKED → DROP
-  ...all subsequent packets → DROP
-```
-
-**Why this approach?**
-- We can't identify the app until we see the Client Hello
-- Once identified, we block all future packets of that flow
-- The connection will fail/timeout on the client
-
----
-
-## 10. Building and Running
+## Quick Start
 
 ### Prerequisites
 
-- **macOS/Linux** with C++17 compiler
-- **g++** or **clang++**
-- No external libraries needed!
+- **Windows 10/11 (64-bit)**
+- **JDK 17+**
+- **Administrator privileges** — WinDivert installs a kernel driver and cannot run without them
+- `WinDivert.dll` and `WinDivert64.sys` in the project root (both are included)
 
-### Build Commands
+### Build
 
-**Simple Version:**
-```bash
-g++ -std=c++17 -O2 -I include -o dpi_simple \
-    src/main_working.cpp \
-    src/pcap_reader.cpp \
-    src/packet_parser.cpp \
-    src/sni_extractor.cpp \
-    src/types.cpp
+```powershell
+cd dpi-service
+.\gradlew shadowJar
 ```
 
-**Multi-threaded Version:**
-```bash
-g++ -std=c++17 -pthread -O2 -I include -o dpi_engine \
-    src/dpi_mt.cpp \
-    src/pcap_reader.cpp \
-    src/packet_parser.cpp \
-    src/sni_extractor.cpp \
-    src/types.cpp
+Produces `dpi-service/build/libs/dpi-firewall-all.jar`, with the compiled dashboard bundled
+inside it. Use `.\gradlew build` to also run the test suite.
+
+To rebuild the dashboard after changing the UI:
+
+```powershell
+cd dpi-ui
+npm install
+npm run build
 ```
 
-### Running
+### Run
 
-**Basic usage:**
-```bash
-./dpi_engine test_dpi.pcap output.pcap
+The simplest route — this self-elevates and sets the working directory correctly:
+
+```powershell
+.\run-firewall.ps1 -OpenDashboard
 ```
 
-**With blocking:**
-```bash
-./dpi_engine test_dpi.pcap output.pcap \
-    --block-app YouTube \
-    --block-app TikTok \
-    --block-ip 192.168.1.50 \
-    --block-domain facebook
+Or manually, from an **Administrator** PowerShell:
+
+```powershell
+cd D:\path\to\DPI
+java -jar dpi-service\build\libs\dpi-firewall-all.jar --open-dashboard
 ```
 
-**Configure threads (multi-threaded only):**
-```bash
-./dpi_engine input.pcap output.pcap --lbs 4 --fps 4
-# Creates 4 LB threads × 4 FP threads = 16 processing threads
+Both details matter: the process must be **elevated**, and it must start from the **project
+root**, because `WinDivert.dll` is resolved relative to the working directory.
+
+Then open **http://localhost:9876**.
+
+### Verify it is filtering
+
+The startup banner should show:
+
+```
+  WFP Bridge:    Connected
+  Packet Engine: Running (2 capture threads)
+  Firewall:      ACTIVE
 ```
 
-### Creating Test Data
+If it reports `OFFLINE` / `API-ONLY MODE`, the dashboard and API still work and rules still
+save, but **no traffic is inspected**. The log prints the specific Windows error and its fix.
 
-```bash
-python3 generate_test_pcap.py
-# Creates test_dpi.pcap with sample traffic
+Every 10 seconds a diagnostic line is written:
+
+```
+[DIAG] total=48213, tcp=31002, udp=17211, quicDrop=2204,
+       sniFound=124 (reassembled=98), dnsLearned=31, ipMapped=12
+```
+
+`sniFound` is the number to watch — if it stays at zero while you browse, hostnames are not
+being identified and no domain rule can match.
+
+### Block your first site
+
+1. Dashboard → **Rules** → **Add Rule**
+2. Type `Block Domain`, Action `Drop (BLOCK)`, Target `youtube.com`
+3. Flush the DNS cache and use a **new tab** (an existing tab may reuse an open connection):
+
+```powershell
+ipconfig /flushdns
+```
+
+The site should fail immediately with a connection reset, and the log will show:
+
+```
+[FIREWALL BLOCK] 192.168.1.5:52104 -> 142.250.80.14:443 domain=www.youtube.com rule=Block YouTube
 ```
 
 ---
 
-## 11. Understanding the Output
-
-### Sample Output
+## Project Structure
 
 ```
-╔══════════════════════════════════════════════════════════════╗
-║              DPI ENGINE v2.0 (Multi-threaded)                 ║
-╠══════════════════════════════════════════════════════════════╣
-║ Load Balancers:  2    FPs per LB:  2    Total FPs:  4        ║
-╚══════════════════════════════════════════════════════════════╝
-
-[Rules] Blocked app: YouTube
-[Rules] Blocked IP: 192.168.1.50
-
-[Reader] Processing packets...
-[Reader] Done reading 77 packets
-
-╔══════════════════════════════════════════════════════════════╗
-║                      PROCESSING REPORT                        ║
-╠══════════════════════════════════════════════════════════════╣
-║ Total Packets:                77                              ║
-║ Total Bytes:                5738                              ║
-║ TCP Packets:                  73                              ║
-║ UDP Packets:                   4                              ║
-╠══════════════════════════════════════════════════════════════╣
-║ Forwarded:                    69                              ║
-║ Dropped:                       8                              ║
-╠══════════════════════════════════════════════════════════════╣
-║ THREAD STATISTICS                                             ║
-║   LB0 dispatched:             53                              ║
-║   LB1 dispatched:             24                              ║
-║   FP0 processed:              53                              ║
-║   FP1 processed:               0                              ║
-║   FP2 processed:               0                              ║
-║   FP3 processed:              24                              ║
-╠══════════════════════════════════════════════════════════════╣
-║                   APPLICATION BREAKDOWN                       ║
-╠══════════════════════════════════════════════════════════════╣
-║ HTTPS                39  50.6% ##########                     ║
-║ Unknown              16  20.8% ####                           ║
-║ YouTube               4   5.2% # (BLOCKED)                    ║
-║ DNS                   4   5.2% #                              ║
-║ Facebook              3   3.9%                                ║
-║ ...                                                           ║
-╚══════════════════════════════════════════════════════════════╝
-
-[Detected Domains/SNIs]
-  - www.youtube.com -> YouTube
-  - www.facebook.com -> Facebook
-  - www.google.com -> Google
-  - github.com -> GitHub
-  ...
+DPI/
+├── dpi-service/                     # Java backend
+│   └── src/main/java/com/bunde/
+│       ├── DpiFirewall.java         # Entry point, startup/shutdown sequence
+│       ├── capture/                 # WinDivert interception
+│       │   ├── WinDivertLibrary     #   JNA bindings to WinDivert.dll
+│       │   ├── WinDivertCapture     #   Capture loop, verdicts, RST injection
+│       │   └── WinDivertAddress     #   WINDIVERT_ADDRESS struct mapping
+│       ├── parser/                  # IPv4/IPv6 + TCP/UDP/ICMP header parsing
+│       ├── dpi/                     # Payload inspection
+│       │   ├── SniExtractor         #   TLS Client Hello -> hostname
+│       │   ├── DnsExtractor         #   DNS queries and A/AAAA answers
+│       │   ├── HttpHostExtractor    #   HTTP Host header
+│       │   ├── DomainIpMapper       #   Learned IP -> hostname cache
+│       │   └── AppClassifier        #   Hostname -> application type
+│       ├── engine/                  # Rules and connection state
+│       │   ├── RuleEngine           #   Priority matching, fast/slow path
+│       │   ├── ConnectionTracker    #   Five-tuple flow table
+│       │   ├── Connection           #   Per-flow state + TLS reassembly buffer
+│       │   └── CidrMatcher          #   Subnet matching
+│       ├── pipeline/                # Orchestration
+│       │   ├── PacketPipeline       #   Wires capture -> worker
+│       │   └── PacketWorker         #   The full per-packet pipeline
+│       ├── api/                     # Javalin REST + WebSocket
+│       ├── database/                # SQLite repositories
+│       ├── logging/                 # Async batched packet logger
+│       └── stats/                   # Atomic counters, rate calculation
+│
+├── dpi-ui/                          # React dashboard
+│   └── src/pages/
+│       ├── DashboardPage.tsx        #   Live stats and charts
+│       ├── RulesPage.tsx            #   Rule CRUD
+│       └── TrafficPage.tsx          #   Live packet feed
+│
+├── WinDivert.dll                    # Native library (must stay in project root)
+├── WinDivert64.sys                  # Kernel driver
+├── run-firewall.ps1                 # Elevating launcher
+└── dpifirewall.db                   # SQLite store (created on first run)
 ```
 
-### What Each Section Means
+### Database
 
-| Section | Meaning |
-|---------|---------|
-| Configuration | Number of threads created |
-| Rules | Which blocking rules are active |
-| Total Packets | Packets read from input file |
-| Forwarded | Packets written to output file |
-| Dropped | Packets blocked (not written) |
-| Thread Statistics | Work distribution across threads |
-| Application Breakdown | Traffic classification results |
-| Detected SNIs | Actual domain names found |
+SQLite, created automatically at `dpifirewall.db` in the project root, WAL mode enabled:
+
+| Table | Contents |
+|-------|----------|
+| `firewall_rules` | Rule definitions and hit counts |
+| `packet_logs` | Allowed/blocked packet records |
+| `alerts` | Dashboard notifications |
+| `settings` | Runtime configuration |
 
 ---
 
-## 12. Extending the Project
+## REST API
 
-### Ideas for Improvement
+Base URL `http://localhost:9876`.
 
-1. **Add More App Signatures**
-   ```cpp
-   // In types.cpp
-   if (sni.find("twitch") != std::string::npos)
-       return AppType::TWITCH;
-   ```
+### Status
 
-2. **Add Bandwidth Throttling**
-   ```cpp
-   // Instead of DROP, delay packets
-   if (shouldThrottle(flow)) {
-       std::this_thread::sleep_for(10ms);
-   }
-   ```
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/status` | Engine status and uptime |
+| `POST` | `/api/firewall/start` | Start packet capture |
+| `POST` | `/api/firewall/stop` | Stop packet capture |
 
-3. **Add Live Statistics Dashboard**
-   ```cpp
-   // Separate thread printing stats every second
-   void statsThread() {
-       while (running) {
-           printStats();
-           sleep(1);
-       }
-   }
-   ```
+### Rules
 
-4. **Add QUIC/HTTP3 Support**
-   - QUIC uses UDP on port 443
-   - SNI is in the Initial packet (encrypted differently)
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/rules` | List all rules by priority |
+| `POST` | `/api/rules` | Create a rule |
+| `PUT` | `/api/rules/{id}` | Update a rule |
+| `DELETE` | `/api/rules/{id}` | Delete a rule |
+| `PATCH` | `/api/rules/{id}/toggle` | Enable/disable a rule |
 
-5. **Add Persistent Rules**
-   - Save rules to file
-   - Load on startup
+### Logs
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/logs` | Query packet logs |
+| `DELETE` | `/api/logs` | Clear logs |
+| `GET` | `/api/logs/export` | Export as CSV |
+
+### Statistics
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/stats` | Counters and throughput |
+| `GET` | `/api/stats/top-domains` | Most contacted domains |
+| `GET` | `/api/stats/top-ips` | Most contacted addresses |
+| `GET` | `/api/stats/top-apps` | Traffic by application |
+
+### Settings and alerts
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/settings` | Read settings |
+| `PUT` | `/api/settings/{key}` | Update a setting |
+| `GET` | `/api/alerts` | List alerts |
+| `POST` | `/api/alerts` | Create an alert |
+| `PATCH` | `/api/alerts/{id}/read` | Mark one read |
+| `POST` | `/api/alerts/read-all` | Mark all read |
+| `DELETE` | `/api/alerts` | Clear alerts |
+
+### WebSocket
+
+`ws://localhost:9876/ws` streams live packet events (throttled), blocked-packet events
+(unthrottled) and a statistics snapshot once per second.
+
+### Creating a rule
+
+```bash
+curl -X POST http://localhost:9876/api/rules \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Block YouTube",
+    "type": "BLOCK_DOMAIN",
+    "action": "BLOCK",
+    "value": "youtube.com",
+    "priority": 100
+  }'
+```
 
 ---
 
-## Summary
+## Tech Stack
 
-This DPI engine demonstrates:
+**Backend**
 
-1. **Network Protocol Parsing** - Understanding packet structure
-2. **Deep Packet Inspection** - Looking inside encrypted connections
-3. **Flow Tracking** - Managing stateful connections
-4. **Multi-threaded Architecture** - Scaling with thread pools
-5. **Producer-Consumer Pattern** - Thread-safe queues
+| Component | Choice |
+|-----------|--------|
+| Language | Java 17 |
+| Build | Gradle (wrapper included) + Shadow plugin |
+| Packet capture | WinDivert 2.x via JNA 5.14 |
+| Web server | Javalin 6.1.3 (REST + WebSocket) |
+| Database | SQLite (xerial JDBC 3.45) |
+| Logging | Logback 1.5 |
+| Testing | JUnit 5 |
 
-The key insight is that even HTTPS traffic leaks the destination domain in the TLS handshake, allowing network operators to identify and control application usage.
+**Frontend**
+
+| Component | Choice |
+|-----------|--------|
+| Framework | React 19 + TypeScript |
+| Build | Vite |
+| Styling | Tailwind CSS + shadcn/ui |
+| Charts | Recharts |
+| Routing | React Router 7 |
 
 ---
 
-## Questions?
+## Troubleshooting
 
-If you have questions about any part of this project, the code is well-commented and follows the same flow described in this document. Start with the simple version (`main_working.cpp`) to understand the concepts, then move to the multi-threaded version (`dpi_mt.cpp`) to see how parallelism is added.
+### "WINDIVERT FAILED TO OPEN"
 
-Happy learning! 🚀
+The log reports the Windows error code and what it means. The common ones:
+
+| Error | Cause | Fix |
+|-------|-------|-----|
+| `5` | Not elevated | Run from an Administrator terminal |
+| `2` | `WinDivert64.sys` missing | Both native files must be in the project root |
+| `577` | Driver signature rejected | Secure Boot / test-signing policy is blocking the driver |
+| `1275` | Driver blocked | Antivirus or a security policy blocked the driver |
+| `654` / `1753` | Stale driver loaded | `sc delete WinDivert`, then reboot |
+
+### A rule was added but the site still loads
+
+- The browser may be reusing an **already-open connection** — try a new tab.
+- The hostname may be **cached in DNS** — run `ipconfig /flushdns`.
+- Check `sniFound` in the `[DIAG]` line. If it is zero, no hostnames are being identified.
+- Confirm the banner says `Firewall: ACTIVE`, not `API-ONLY MODE`.
+
+### Gradle: "Timeout waiting to lock journal cache"
+
+An orphaned Gradle daemon is holding the cache lock:
+
+```powershell
+cd dpi-service
+.\gradlew --stop
+```
+
+If a daemon survives, terminate the PID named in the error message.
+
+---
+
+## Known Limitations
+
+**QUIC is disabled globally.** All UDP/443 is dropped while the firewall runs, regardless of
+rules. This is deliberate — it forces browsers onto TCP where the SNI is readable — but it
+means HTTP/3 will not work anywhere until the firewall is stopped.
+
+**IP-based fallback can over-block.** Once DNS has taught the engine that a hostname lives at
+an address, anything else sharing that address is blocked too. This is inherent to blocking by
+address, and it is also what makes blocking work when the hostname is encrypted. Shared CDN
+addresses are the usual place this shows up.
+
+**Windows only.** WinDivert is a Windows kernel driver; there is no Linux or macOS path.
+
+**No TLS interception.** The engine reads the plaintext handshake metadata only. It does not
+terminate TLS or decrypt traffic, so payload contents are never visible — by design.
+
+**Encrypted Client Hello.** When ECH is in use the hostname is genuinely encrypted, and
+detection depends entirely on the DNS-learned IP mapping.
+
+---
+
+## License
+
+Educational project. WinDivert is licensed separately under LGPLv3 / GPLv2 — see
+[reqrypt.org/windivert.html](https://reqrypt.org/windivert.html).

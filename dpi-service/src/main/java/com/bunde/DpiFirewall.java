@@ -107,9 +107,10 @@ public class DpiFirewall {
 
         // === 1. DATABASE ===
         log.info("[1/6] Initializing SQLite database...");
-        databaseManager = new DatabaseManager("dpifirewall.db");
+        String dbPath = resolveDatabasePath();
+        databaseManager = new DatabaseManager(dbPath);
         databaseManager.initialize();
-        log.info("  SQLite:        Connected (dpifirewall.db)");
+        log.info("  SQLite:        Connected ({})", dbPath);
 
         // === 2. RULE ENGINE ===
         log.info("[2/6] Loading firewall rules...");
@@ -306,5 +307,33 @@ public class DpiFirewall {
             log.warn("Could not open browser: {}. Open http://localhost:{} manually.",
                      e.getMessage(), DEFAULT_API_PORT);
         }
+    }
+
+    /**
+     * Resolve the SQLite database file path.
+     * Ensures the database is stored in the project directory regardless of CWD.
+     */
+    private static String resolveDatabasePath() {
+        try {
+            String jarPath = DpiFirewall.class.getProtectionDomain()
+                .getCodeSource().getLocation().toURI().getPath();
+            if (jarPath.length() > 2 && jarPath.charAt(0) == '/' && jarPath.charAt(2) == ':') {
+                jarPath = jarPath.substring(1);
+            }
+            java.io.File jarFile = new java.io.File(jarPath);
+            if (jarFile.exists() && jarFile.getParentFile() != null) {
+                java.io.File projectRoot = jarFile.getParentFile()
+                    .getParentFile()
+                    .getParentFile()
+                    .getParentFile();
+                if (projectRoot.exists() && projectRoot.isDirectory()) {
+                    java.io.File dbFile = new java.io.File(projectRoot, "dpifirewall.db");
+                    return dbFile.getAbsolutePath();
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Could not resolve project root for database, defaulting to local dpifirewall.db");
+        }
+        return "dpifirewall.db";
     }
 }

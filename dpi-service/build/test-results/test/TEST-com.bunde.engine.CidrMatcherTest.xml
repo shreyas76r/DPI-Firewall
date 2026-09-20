@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.bunde.engine.CidrMatcherTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-07-24T10:26:49.350Z" hostname="BLACK-WINE" time="0.119">
+<testsuite name="com.bunde.engine.CidrMatcherTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-09-20T16:46:59.621Z" hostname="BLACK-WINE" time="0.509">
   <properties/>
-  <testcase name="FiveTuple.parseIp should correctly parse dotted-decimal IPs" classname="com.bunde.engine.CidrMatcherTest" time="0.076"/>
-  <testcase name="Should reject invalid CIDR strings" classname="com.bunde.engine.CidrMatcherTest" time="0.012"/>
-  <testcase name="/0 should match all IPs" classname="com.bunde.engine.CidrMatcherTest" time="0.002"/>
-  <testcase name="/8 should match the entire first-octet range" classname="com.bunde.engine.CidrMatcherTest" time="0.002"/>
-  <testcase name="/16 should match a Class B range" classname="com.bunde.engine.CidrMatcherTest" time="0.001"/>
-  <testcase name="/24 should match all IPs in the subnet" classname="com.bunde.engine.CidrMatcherTest" time="0.001"/>
-  <testcase name="/32 should match exactly one IP" classname="com.bunde.engine.CidrMatcherTest" time="0.0"/>
+  <testcase name="FiveTuple.parseIp should correctly parse dotted-decimal IPs" classname="com.bunde.engine.CidrMatcherTest" time="0.385"/>
+  <testcase name="Should reject invalid CIDR strings" classname="com.bunde.engine.CidrMatcherTest" time="0.043"/>
+  <testcase name="/0 should match all IPs" classname="com.bunde.engine.CidrMatcherTest" time="0.007"/>
+  <testcase name="/8 should match the entire first-octet range" classname="com.bunde.engine.CidrMatcherTest" time="0.003"/>
+  <testcase name="/16 should match a Class B range" classname="com.bunde.engine.CidrMatcherTest" time="0.003"/>
+  <testcase name="/24 should match all IPs in the subnet" classname="com.bunde.engine.CidrMatcherTest" time="0.004"/>
+  <testcase name="/32 should match exactly one IP" classname="com.bunde.engine.CidrMatcherTest" time="0.004"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>
