@@ -588,6 +588,21 @@ terminate TLS or decrypt traffic, so payload contents are never visible — by d
 detection depends entirely on the DNS-learned IP mapping.
 
 ---
+How to Run it
+Easiest — the launcher I added:
+
+Right-click run-firewall.ps1 → Run with PowerShell. It self-elevates (you'll get a UAC prompt), checks the WinDivert files, and starts from the correct directory.
+
+Or from any PowerShell window:
+
+
+cd D:\DPI
+powershell -ExecutionPolicy Bypass -File .\run-firewall.ps1 -OpenDashboard
+Manual equivalent — open PowerShell as Administrator (right-click → Run as administrator), then:
+
+
+cd D:\DPI
+java -jar dpi-service\build\libs\dpi-firewall-all.jar --open-dashboard
 
 ## License
 
